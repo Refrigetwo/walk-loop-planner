@@ -33,21 +33,21 @@
 ## 待办任务
 
 - [ ] 搭建前端 React + Vite + TypeScript 项目。
-- [ ] 搭建后端 Node.js + Express 项目。
+- [x] 搭建后端 Node.js + Express 项目。
 - [ ] 配置 TypeScript、lint、format 和基础脚本。
-- [ ] 增加 `.env.example`。
-- [ ] 实现统一 API 响应结构。
-- [ ] 实现环境变量校验。
-- [ ] 实现 `POST /api/config/public`。
-- [ ] 实现 `POST /api/health`。
-- [ ] 实现高德 WebService client。
-- [ ] 实现 `POST /api/map/reverse-geocode` 和 1 小时缓存。
-- [ ] 实现路线生成限流。
-- [ ] 实现路线生成 5 分钟缓存。
-- [ ] 实现闭环候选点生成。
-- [ ] 实现高德步行规划调用与路线拼接。
-- [ ] 实现距离筛选和标签分型。
-- [ ] 实现 `POST /api/route/generate`。
+- [x] 增加 `.env.example`。
+- [x] 实现统一 API 响应结构。
+- [x] 实现环境变量校验。
+- [x] 实现 `POST /api/config/public`。
+- [x] 实现 `POST /api/health`。
+- [x] 实现高德 WebService client。
+- [x] 实现 `POST /api/map/reverse-geocode` 和 1 小时缓存。
+- [x] 实现路线生成限流。
+- [x] 实现路线生成 5 分钟缓存。
+- [x] 实现闭环候选点生成。
+- [x] 实现高德步行规划调用与路线拼接。
+- [x] 实现距离筛选和标签分型。
+- [x] 实现 `POST /api/route/generate`。
 - [ ] 实现前端高德地图加载。
 - [ ] 实现中心准星选点。
 - [ ] 实现目标距离和偏好控件。
@@ -70,6 +70,11 @@
 - [x] 创建 `docs/backend.md`。
 - [x] 创建 `docs/api.md`。
 - [x] 创建 `PROGRESS.md`。
+- [x] 创建后端 Express 项目骨架。
+- [x] 创建 `.env` 和 `.env.example`。
+- [x] 后端 TypeScript 检查通过。
+- [x] 后端构建通过。
+- [x] 使用 dummy Key 冒烟测试 `POST /api/health` 和 `POST /api/config/public`。
 
 ## 验收标准
 
@@ -98,7 +103,13 @@
 - 确认同域名 VPS 部署，使用 Nginx + PM2。
 - 确认全部业务接口使用 POST 和统一响应结构。
 - 写入产品规格、前端技术文档、后端技术文档、API 契约和进度记录。
+- 搭建后端 Express + TypeScript 骨架。
+- 增加 `.env`、`.env.example`、环境变量校验、统一响应、缓存、限流和高德 client。
+- 实现 4 个后端 POST 接口的第一版代码。
+- 使用真实 Key 联调时发现高德 QPS 限制，已加入高德 WebService 请求节流。
+- 修正 `relaxed: true` 时返回距离范围外路线的问题，路线生成必须命中当前距离范围。
+- 使用真实 Key 验证 `POST /api/health`、`POST /api/map/reverse-geocode` 和默认 2km `POST /api/route/generate` 通过。
 
 ## 下一步
 
-搭建项目骨架，并优先实现后端 API 壳、配置校验和前端地图加载。
+填入真实高德 Key 后联调 `POST /api/map/reverse-geocode` 和 `POST /api/route/generate`，再开始前端地图加载。

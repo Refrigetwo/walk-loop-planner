@@ -87,6 +87,7 @@ AMAP_JS_SECURITY_CODE=
 AMAP_WEBSERVICE_KEY=
 SERVER_PORT=3000
 PUBLIC_BASE_URL=
+AMAP_REQUEST_INTERVAL_MS=700
 ```
 
 启动时校验必需变量。缺失时启动失败，并输出明确错误。
@@ -110,6 +111,7 @@ PUBLIC_BASE_URL=
 - 逆地理编码请求。
 - 高德错误转为内部错误码。
 - 超时控制。
+- 请求节流，默认每 700ms 发送一个高德 WebService 请求，避免触发 QPS 限制。
 - 必要日志脱敏。
 
 ## 路线生成
@@ -128,7 +130,7 @@ PUBLIC_BASE_URL=
 6. 按“偏安静”“偏绿道”“更随机”选择 3 条路线。
 7. 返回路线 polyline、距离、预计时间、标签和 meta。
 
-如果无法生成满足条件的路线，返回 `NO_ROUTE_FOUND`。
+如果无法生成满足条件的路线，返回 `NO_ROUTE_FOUND`。即使 `relaxed: true`，也必须命中放宽后的距离范围。
 
 ## 缓存策略
 
