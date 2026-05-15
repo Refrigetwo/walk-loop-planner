@@ -54,5 +54,5 @@ export function createApp(env: Env) {
 
 function getStaticDir() {
   const currentFile = fileURLToPath(import.meta.url);
-  return path.resolve(path.dirname(currentFile), '../../public');
+  return path.resolve(path.dirname(currentFile), '../public');
 }

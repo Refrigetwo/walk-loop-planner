@@ -1,0 +1,511 @@
+:root {
+  color: #17211b;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #eef2ef;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  overflow: hidden;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.appShell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: #e9eee9;
+}
+
+.mapSurface,
+.mapCanvas {
+  position: absolute;
+  inset: 0;
+}
+
+.mapCanvas {
+  background: #dfe7df;
+}
+
+.mapOverlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(239, 244, 239, 0.78);
+  color: #223026;
+  font-weight: 700;
+  z-index: 3;
+}
+
+.crosshair {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: 36px;
+  height: 36px;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.crosshair::before,
+.crosshair::after,
+.crosshair span::before,
+.crosshair span::after {
+  position: absolute;
+  content: "";
+  background: #111f16;
+}
+
+.crosshair::before {
+  left: 17px;
+  top: 0;
+  width: 2px;
+  height: 12px;
+}
+
+.crosshair::after {
+  left: 17px;
+  bottom: 0;
+  width: 2px;
+  height: 12px;
+}
+
+.crosshair span::before {
+  left: 0;
+  top: 17px;
+  width: 12px;
+  height: 2px;
+}
+
+.crosshair span::after {
+  right: 0;
+  top: 17px;
+  width: 12px;
+  height: 2px;
+}
+
+.topBar {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  left: 14px;
+  right: 14px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.topBar > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 8px 28px rgba(29, 45, 34, 0.14);
+  backdrop-filter: blur(10px);
+}
+
+.topBar strong {
+  font-size: 16px;
+}
+
+.topBar span {
+  color: #526159;
+  font-size: 12px;
+}
+
+.topBar button {
+  pointer-events: auto;
+}
+
+.iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #1c2a21;
+  box-shadow: 0 8px 28px rgba(29, 45, 34, 0.14);
+}
+
+.bottomSheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 58vh;
+  padding: 10px 14px max(14px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  border-radius: 14px 14px 0 0;
+  background: rgba(250, 252, 250, 0.96);
+  box-shadow: 0 -16px 42px rgba(24, 39, 29, 0.2);
+  backdrop-filter: blur(14px);
+}
+
+.sheetHandle {
+  align-self: center;
+  width: 42px;
+  height: 4px;
+  border-radius: 999px;
+  background: #c8d1cb;
+}
+
+.originRow,
+.actionRow,
+.originText,
+.selectedSummary {
+  display: flex;
+  align-items: center;
+}
+
+.originRow {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.originText {
+  min-width: 0;
+  gap: 9px;
+}
+
+.originText svg {
+  flex: 0 0 auto;
+  color: #26734d;
+}
+
+.originText div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.originText span {
+  color: #617067;
+  font-size: 12px;
+}
+
+.originText strong {
+  max-width: 54vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.primarySmall,
+.primaryButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: #156b43;
+  color: #fff;
+  font-weight: 800;
+}
+
+.primarySmall {
+  min-width: 108px;
+  height: 38px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.primaryButton {
+  height: 44px;
+  flex: 1;
+  padding: 0 16px;
+}
+
+.controlsGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.controlBlock {
+  display: grid;
+  gap: 7px;
+  color: #526159;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.rangeControl {
+  display: grid;
+  grid-template-columns: 1fr 72px;
+  align-items: center;
+  gap: 12px;
+}
+
+.rangeControl input {
+  width: 100%;
+  accent-color: #156b43;
+}
+
+.rangeControl strong {
+  color: #17211b;
+  text-align: right;
+  font-size: 14px;
+}
+
+.toggleRow {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.toggleRow label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid #d8e0da;
+  border-radius: 8px;
+  background: #f8faf8;
+  color: #243229;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.toggleRow input {
+  accent-color: #156b43;
+}
+
+.actionRow {
+  gap: 12px;
+}
+
+.actionRow > span {
+  min-width: 70px;
+  color: #526159;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.progressBlock {
+  display: grid;
+  gap: 6px;
+}
+
+.progressBlock > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  color: #526159;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.progressTrack {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #dde5df;
+}
+
+.progressTrack i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #156b43;
+  transition: width 180ms ease;
+}
+
+.errorBlock {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #f0c9bd;
+  border-radius: 8px;
+  background: #fff5f1;
+  color: #893b22;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.errorBlock div {
+  grid-column: 2;
+  display: flex;
+  gap: 8px;
+}
+
+.errorBlock button {
+  border: 0;
+  border-radius: 7px;
+  background: #893b22;
+  color: #fff;
+  padding: 6px 9px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.routeList {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.routeCard {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  min-height: 72px;
+  padding: 9px;
+  border: 1px solid #d9e2dc;
+  border-radius: 8px;
+  background: #fff;
+  color: #1d2b22;
+  text-align: left;
+}
+
+.routeCard.selected {
+  border-color: #156b43;
+  box-shadow: inset 0 0 0 1px #156b43;
+}
+
+.routeCard span,
+.routeCard small {
+  overflow-wrap: anywhere;
+  color: #607168;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.routeCard strong {
+  font-size: 17px;
+}
+
+.selectedSummary {
+  gap: 8px;
+  color: #394840;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.modalBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(12, 20, 15, 0.3);
+}
+
+.settingsModal {
+  width: min(420px, 100%);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 24px 64px rgba(14, 22, 17, 0.28);
+}
+
+.modalHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 14px 8px;
+}
+
+.settingsModal dl {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0 14px 14px;
+}
+
+.settingsModal dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 10px 0;
+  border-top: 1px solid #edf1ee;
+}
+
+.settingsModal dt {
+  color: #65746b;
+}
+
+.settingsModal dd {
+  margin: 0;
+  font-weight: 800;
+}
+
+.spin {
+  animation: spin 900ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (min-width: 760px) {
+  .bottomSheet {
+    left: 24px;
+    right: auto;
+    bottom: 24px;
+    width: 420px;
+    max-height: calc(100vh - 120px);
+    border-radius: 12px;
+  }
+
+  .topBar {
+    left: 24px;
+    right: 24px;
+  }
+
+  .originText strong {
+    max-width: 250px;
+  }
+
+  .controlsGrid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .modalBackdrop {
+    align-items: center;
+  }
+}

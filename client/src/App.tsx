@@ -1,0 +1,322 @@
+import { AlertCircle, Check, Loader2, MapPin, RotateCw, Settings, SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { generateRoutes, getHealth, getPublicConfig, reverseGeocode } from './api';
+import { useAmap } from './features/map/useAmap';
+import type { ApiError, HealthStatus, Location, Preferences, PublicConfig, RouteCandidate } from './types';
+
+type GenerationStage = 'idle' | 'preparing' | 'sampling' | 'routing' | 'filtering' | 'done' | 'failed';
+
+const STAGE_TEXT: Record<GenerationStage, string> = {
+  idle: '等待生成',
+  preparing: '正在准备参数',
+  sampling: '正在生成候选点',
+  routing: '正在计算步行路线',
+  filtering: '正在筛选接近目标距离的路线',
+  done: '路线已生成',
+  failed: '生成失败'
+};
+
+const ERROR_TEXT: Record<string, string> = {
+  VALIDATION_ERROR: '请检查起点或路线参数。',
+  AMAP_REQUEST_FAILED: '地图服务暂时不可用，请稍后重试。',
+  NO_ROUTE_FOUND: '附近未找到满足条件的路线。',
+  RATE_LIMITED: '生成太频繁，请稍后再试。',
+  CONFIG_ERROR: '服务配置不完整。',
+  INTERNAL_ERROR: '服务异常，请稍后重试。'
+};
+
+const runningStages: GenerationStage[] = ['preparing', 'sampling', 'routing', 'filtering'];
+
+export function App() {
+  const [config, setConfig] = useState<PublicConfig | null>(null);
+  const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [origin, setOrigin] = useState<Location | null>(null);
+  const [originAddress, setOriginAddress] = useState('');
+  const [targetDistanceKm, setTargetDistanceKm] = useState(2);
+  const [preferences, setPreferences] = useState<Preferences>({
+    avoidMainRoads: true,
+    preferGreen: false,
+    randomness: 0.6
+  });
+  const [routes, setRoutes] = useState<RouteCandidate[]>([]);
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
+  const [stage, setStage] = useState<GenerationStage>('idle');
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [relaxedLastTry, setRelaxedLastTry] = useState(false);
+
+  const { containerRef, mapReady, mapError, mapApi, updateRouteSelection } = useAmap(config);
+  const selectedRoute = routes.find((route) => route.id === selectedRouteId) || null;
+
+  useEffect(() => {
+    Promise.all([getPublicConfig(), getHealth()])
+      .then(([publicConfig, healthStatus]) => {
+        setConfig(publicConfig);
+        setHealth(healthStatus);
+        setTargetDistanceKm(publicConfig.defaults.targetDistanceKm);
+      })
+      .catch((err: ApiError) => {
+        setError(err);
+      });
+  }, []);
+
+  useEffect(() => {
+    updateRouteSelection(selectedRouteId);
+  }, [selectedRouteId, updateRouteSelection]);
+
+  const canGenerate = Boolean(origin && mapReady && !runningStages.includes(stage));
+  const progressWidth = useMemo(() => `${progress}%`, [progress]);
+
+  async function confirmOrigin() {
+    if (!mapApi) {
+      return;
+    }
+
+    const center = mapApi.getCenter();
+    setOrigin(center);
+    setOriginAddress('正在解析位置...');
+    setError(null);
+
+    try {
+      const result = await reverseGeocode(center);
+      setOriginAddress(result.formattedAddress);
+    } catch (err) {
+      setOriginAddress(`${center.lng.toFixed(5)}, ${center.lat.toFixed(5)}`);
+      setError(err as ApiError);
+    }
+  }
+
+  async function handleGenerate(relaxed: boolean) {
+    if (!origin) {
+      return;
+    }
+
+    setError(null);
+    setRoutes([]);
+    setSelectedRouteId(null);
+    setRelaxedLastTry(relaxed);
+    mapApi?.clearRoutes();
+    runProgress();
+
+    try {
+      const data = await generateRoutes({
+        origin,
+        targetDistanceKm,
+        preferences,
+        relaxed
+      });
+
+      setRoutes(data.routes);
+      setSelectedRouteId(data.routes[0]?.id || null);
+      mapApi?.renderRoutes(data.routes, data.routes[0]?.id || null);
+      setStage('done');
+      setProgress(100);
+    } catch (err) {
+      setStage('failed');
+      setProgress(100);
+      setError(err as ApiError);
+    }
+  }
+
+  function runProgress() {
+    setStage('preparing');
+    setProgress(12);
+    window.setTimeout(() => {
+      setStage('sampling');
+      setProgress(34);
+    }, 350);
+    window.setTimeout(() => {
+      setStage('routing');
+      setProgress(62);
+    }, 1000);
+    window.setTimeout(() => {
+      setStage('filtering');
+      setProgress(84);
+    }, 2200);
+  }
+
+  return (
+    <main className="appShell">
+      <section className="mapSurface">
+        <div ref={containerRef} className="mapCanvas" />
+        <div className="crosshair" aria-hidden="true">
+          <span />
+        </div>
+        {!mapReady && (
+          <div className="mapOverlay">
+            <Loader2 className="spin" size={22} />
+            <span>{mapError || '正在加载地图'}</span>
+          </div>
+        )}
+      </section>
+
+      <header className="topBar">
+        <div>
+          <strong>散步规划</strong>
+          <span>{mapReady ? '地图已就绪' : '地图加载中'}</span>
+        </div>
+        <button className="iconButton" type="button" aria-label="设置" onClick={() => setSettingsOpen(true)}>
+          <Settings size={20} />
+        </button>
+      </header>
+
+      <section className="bottomSheet">
+        <div className="sheetHandle" />
+
+        <div className="originRow">
+          <div className="originText">
+            <MapPin size={18} />
+            <div>
+              <span>{origin ? '起点已确认' : '拖动地图选择起点'}</span>
+              <strong>{origin ? originAddress || `${origin.lng}, ${origin.lat}` : '将准星对准起点后确认'}</strong>
+            </div>
+          </div>
+          <button type="button" className="primarySmall" disabled={!mapReady} onClick={confirmOrigin}>
+            <Check size={16} />
+            设为起点
+          </button>
+        </div>
+
+        <div className="controlsGrid">
+          <label className="controlBlock">
+            <span>目标距离</span>
+            <div className="rangeControl">
+              <input
+                type="range"
+                min={config?.defaults.minDistanceKm || 1}
+                max={config?.defaults.maxDistanceKm || 5}
+                step={config?.defaults.distanceStepKm || 0.1}
+                value={targetDistanceKm}
+                onChange={(event) => setTargetDistanceKm(Number(event.target.value))}
+              />
+              <strong>{targetDistanceKm.toFixed(1)} km</strong>
+            </div>
+          </label>
+
+          <label className="controlBlock">
+            <span>随机程度</span>
+            <div className="rangeControl">
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.1}
+                value={preferences.randomness}
+                onChange={(event) => setPreferences((current) => ({ ...current, randomness: Number(event.target.value) }))}
+              />
+              <strong>{Math.round(preferences.randomness * 100)}%</strong>
+            </div>
+          </label>
+        </div>
+
+        <div className="toggleRow">
+          <label>
+            <input
+              type="checkbox"
+              checked={preferences.avoidMainRoads}
+              onChange={(event) => setPreferences((current) => ({ ...current, avoidMainRoads: event.target.checked }))}
+            />
+            避开主干道
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={preferences.preferGreen}
+              onChange={(event) => setPreferences((current) => ({ ...current, preferGreen: event.target.checked }))}
+            />
+            偏好绿道/公园
+          </label>
+        </div>
+
+        <div className="actionRow">
+          <button type="button" className="primaryButton" disabled={!canGenerate} onClick={() => handleGenerate(false)}>
+            {runningStages.includes(stage) ? <Loader2 className="spin" size={18} /> : <RotateCw size={18} />}
+            生成 3 条路线
+          </button>
+          <span>闭环模式</span>
+        </div>
+
+        {stage !== 'idle' && (
+          <div className="progressBlock">
+            <div>
+              <span>{STAGE_TEXT[stage]}</span>
+              <span>{progress}%</span>
+            </div>
+            <div className="progressTrack">
+              <i style={{ width: progressWidth }} />
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="errorBlock">
+            <AlertCircle size={18} />
+            <span>{ERROR_TEXT[error.code] || error.message}</span>
+            <div>
+              <button type="button" onClick={() => handleGenerate(false)} disabled={!origin}>重新生成</button>
+              {error.code === 'NO_ROUTE_FOUND' && (
+                <button type="button" onClick={() => handleGenerate(true)} disabled={!origin || relaxedLastTry}>放宽条件</button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {routes.length > 0 && (
+          <div className="routeList">
+            {routes.map((route) => (
+              <button
+                key={route.id}
+                type="button"
+                className={route.id === selectedRouteId ? 'routeCard selected' : 'routeCard'}
+                onClick={() => setSelectedRouteId(route.id)}
+              >
+                <span>{route.labelText}</span>
+                <strong>{(route.distanceMeters / 1000).toFixed(2)} km</strong>
+                <small>{route.durationMinutes} min</small>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {selectedRoute && (
+          <div className="selectedSummary">
+            <SlidersHorizontal size={16} />
+            <span>{selectedRoute.labelText} · {selectedRoute.summary}</span>
+          </div>
+        )}
+      </section>
+
+      {settingsOpen && (
+        <div className="modalBackdrop" role="dialog" aria-modal="true">
+          <section className="settingsModal">
+            <div className="modalHeader">
+              <strong>设置</strong>
+              <button className="iconButton" type="button" aria-label="关闭设置" onClick={() => setSettingsOpen(false)}>
+                <X size={20} />
+              </button>
+            </div>
+            <dl>
+              <div>
+                <dt>应用版本</dt>
+                <dd>{config?.appVersion || '-'}</dd>
+              </div>
+              <div>
+                <dt>地图 JS Key</dt>
+                <dd>{health?.checks.amapJsKey ? '已配置' : '未配置'}</dd>
+              </div>
+              <div>
+                <dt>JS 安全密钥</dt>
+                <dd>{health?.checks.amapJsSecurityCode ? '已配置' : '未配置'}</dd>
+              </div>
+              <div>
+                <dt>WebService Key</dt>
+                <dd>{health?.checks.amapWebServiceKey ? '已配置' : '未配置'}</dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+      )}
+    </main>
+  );
+}
