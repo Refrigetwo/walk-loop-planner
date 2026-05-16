@@ -1,4 +1,4 @@
-import { AlertCircle, Check, Loader2, MapPin, RotateCw, Settings, SlidersHorizontal, X } from 'lucide-react';
+import { AlertCircle, Check, LocateFixed, Loader2, MapPin, RotateCw, Settings, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { generateRoutes, getHealth, getPublicConfig, reverseGeocode } from './api';
 import { useAmap } from './features/map/useAmap';
@@ -34,7 +34,7 @@ export function App() {
   const [originAddress, setOriginAddress] = useState('');
   const [targetDistanceKm, setTargetDistanceKm] = useState(2);
   const [preferences, setPreferences] = useState<Preferences>({
-    avoidMainRoads: true,
+    avoidMainRoads: false,
     preferGreen: false,
     randomness: 0.6
   });
@@ -45,6 +45,7 @@ export function App() {
   const [error, setError] = useState<ApiError | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [relaxedLastTry, setRelaxedLastTry] = useState(false);
+  const [locating, setLocating] = useState(false);
 
   const { containerRef, mapReady, mapError, mapApi, updateRouteSelection } = useAmap(config);
   const selectedRoute = routes.find((route) => route.id === selectedRouteId) || null;
@@ -85,6 +86,36 @@ export function App() {
       setOriginAddress(`${center.lng.toFixed(5)}, ${center.lat.toFixed(5)}`);
       setError(err as ApiError);
     }
+  }
+
+  function locateMe() {
+    if (!navigator.geolocation || !mapApi) {
+      setError({ code: 'VALIDATION_ERROR', message: '当前浏览器不支持定位。' });
+      return;
+    }
+
+    setLocating(true);
+    setError(null);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const location = {
+          lng: Number(position.coords.longitude.toFixed(6)),
+          lat: Number(position.coords.latitude.toFixed(6))
+        };
+
+        mapApi.moveTo(location, 16);
+        setLocating(false);
+      },
+      () => {
+        setLocating(false);
+        setError({ code: 'VALIDATION_ERROR', message: '定位失败，请继续手动拖动地图选点。' });
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 60000
+      }
+    );
   }
 
   async function handleGenerate(relaxed: boolean) {
@@ -172,10 +203,16 @@ export function App() {
               <strong>{origin ? originAddress || `${origin.lng}, ${origin.lat}` : '将准星对准起点后确认'}</strong>
             </div>
           </div>
-          <button type="button" className="primarySmall" disabled={!mapReady} onClick={confirmOrigin}>
-            <Check size={16} />
-            设为起点
-          </button>
+          <div className="originActions">
+            <button type="button" className="secondarySmall" disabled={!mapReady || locating} onClick={locateMe}>
+              {locating ? <Loader2 className="spin" size={16} /> : <LocateFixed size={16} />}
+              定位
+            </button>
+            <button type="button" className="primarySmall" disabled={!mapReady} onClick={confirmOrigin}>
+              <Check size={16} />
+              设为起点
+            </button>
+          </div>
         </div>
 
         <div className="controlsGrid">

@@ -73,6 +73,9 @@ export function useAmap(config: PublicConfig | null) {
       renderRoutes(routes: RouteCandidate[], selectedRouteId: string | null) {
         rendererRef.current!.renderRoutes(routes, selectedRouteId);
       },
+      moveTo(location: { lng: number; lat: number }, zoom = 16) {
+        mapRef.current!.setZoomAndCenter(zoom, [location.lng, location.lat]);
+      },
       clearRoutes() {
         rendererRef.current!.clearRoutes();
       }

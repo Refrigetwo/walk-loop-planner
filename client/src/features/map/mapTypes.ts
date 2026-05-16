@@ -7,6 +7,7 @@ export type AMapNamespace = {
 
 export type AMapInstance = {
   getCenter(): { getLng(): number; getLat(): number };
+  setZoomAndCenter(zoom: number, center: [number, number]): void;
   add(overlay: AMapPolyline | AMapPolyline[]): void;
   remove(overlay: AMapPolyline | AMapPolyline[]): void;
   destroy(): void;

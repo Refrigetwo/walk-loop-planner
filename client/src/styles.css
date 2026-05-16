@@ -198,6 +198,12 @@ button:disabled {
   gap: 12px;
 }
 
+.originActions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
 .originText {
   min-width: 0;
   gap: 9px;
@@ -220,7 +226,7 @@ button:disabled {
 }
 
 .originText strong {
-  max-width: 54vw;
+  max-width: 38vw;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -228,6 +234,7 @@ button:disabled {
 }
 
 .primarySmall,
+.secondarySmall,
 .primaryButton {
   display: inline-flex;
   align-items: center;
@@ -245,6 +252,18 @@ button:disabled {
   height: 38px;
   padding: 0 12px;
   font-size: 13px;
+}
+
+.secondarySmall {
+  min-width: 76px;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid #d4ddd7;
+  border-radius: 8px;
+  background: #f8faf8;
+  color: #1f3328;
+  font-size: 13px;
+  font-weight: 800;
 }
 
 .primaryButton {
