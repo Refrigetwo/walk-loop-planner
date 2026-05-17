@@ -63,7 +63,7 @@ button:disabled {
 .crosshair {
   position: absolute;
   left: 50%;
-  top: 42%;
+  top: 50%;
   width: 36px;
   height: 36px;
   transform: translate(-50%, -50%);

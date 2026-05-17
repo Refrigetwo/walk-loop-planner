@@ -1,6 +1,6 @@
 import { AlertCircle, Check, LocateFixed, Loader2, MapPin, RotateCw, Search, Settings, SlidersHorizontal, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { convertCoordinate, generateRoutes, getHealth, getPublicConfig, reverseGeocode, searchPlace } from './api';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { generateRoutes, getHealth, getPublicConfig, reverseGeocode, searchPlace } from './api';
 import { useAmap } from './features/map/useAmap';
 import type { ApiError, HealthStatus, Location, PlaceSearchResult, Preferences, PublicConfig, RouteCandidate, RouteDebugAttempt } from './types';
 
@@ -19,6 +19,7 @@ const STAGE_TEXT: Record<GenerationStage, string> = {
 const ERROR_TEXT: Record<string, string> = {
   VALIDATION_ERROR: '请检查起点或路线参数。',
   AMAP_REQUEST_FAILED: '地图服务暂时不可用，请稍后重试。',
+  LOCATION_FAILED: '定位失败，请继续手动拖动地图选点。',
   NO_ROUTE_FOUND: '附近未找到满足条件的路线。',
   RATE_LIMITED: '生成太频繁，请稍后再试。',
   CONFIG_ERROR: '服务配置不完整。',
@@ -65,6 +66,7 @@ export function App() {
   const [placeResults, setPlaceResults] = useState<PlaceSearchResult[]>([]);
   const [searchingPlace, setSearchingPlace] = useState(false);
   const [pendingPlaceName, setPendingPlaceName] = useState('');
+  const progressTimerRef = useRef<number | null>(null);
 
   const { containerRef, mapReady, mapError, mapApi, updateRouteSelection } = useAmap(config);
   const selectedRoute = routes.find((route) => route.id === selectedRouteId) || null;
@@ -97,6 +99,12 @@ export function App() {
     }
   }, [debugEnabled, debugAttempts, mapApi]);
 
+  useEffect(() => {
+    return () => {
+      stopProgress();
+    };
+  }, []);
+
   const canGenerate = Boolean(origin && mapReady && !runningStages.includes(stage));
   const progressWidth = useMemo(() => `${progress}%`, [progress]);
 
@@ -121,41 +129,27 @@ export function App() {
   }
 
   function locateMe() {
-    if (!navigator.geolocation || !mapApi) {
+    if (!mapApi) {
       setError({ code: 'VALIDATION_ERROR', message: '当前浏览器不支持定位。' });
       return;
     }
 
     setLocating(true);
     setError(null);
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        try {
-          const location = {
-            lng: Number(position.coords.longitude.toFixed(6)),
-            lat: Number(position.coords.latitude.toFixed(6))
-          };
-          const converted = await convertCoordinate(location);
 
-          mapApi.moveTo(converted.location, 16);
-          setOrigin(null);
-          setOriginAddress('');
-          setPendingPlaceName('当前位置');
-        } catch (err) {
-          setError(err as ApiError);
-        }
+    mapApi.locate()
+      .then((location) => {
+        mapApi.moveTo(location, 16);
+        setOrigin(null);
+        setOriginAddress('');
+        setPendingPlaceName('当前位置');
+      })
+      .catch((err: Error) => {
+        setError({ code: 'LOCATION_FAILED', message: err.message || '定位失败，请继续手动拖动地图选点。' });
+      })
+      .finally(() => {
         setLocating(false);
-      },
-      () => {
-        setLocating(false);
-        setError({ code: 'VALIDATION_ERROR', message: '定位失败，请继续手动拖动地图选点。' });
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 60000
-      }
-    );
+      });
   }
 
   async function handlePlaceSearch() {
@@ -205,7 +199,7 @@ export function App() {
     setRelaxedLastTry(relaxed);
     mapApi?.clearRoutes();
     mapApi?.clearDebugAttempts();
-    runProgress();
+    runProgress(targetDistanceKm, preferences.routeShape);
 
     try {
       const data = await generateRoutes({
@@ -229,24 +223,56 @@ export function App() {
       setStage('failed');
       setProgress(100);
       setError(err as ApiError);
+    } finally {
+      stopProgress();
     }
   }
 
-  function runProgress() {
+  function runProgress(distanceKm: number, routeShape: Preferences['routeShape']) {
+    stopProgress();
     setStage('preparing');
-    setProgress(12);
-    window.setTimeout(() => {
-      setStage('sampling');
-      setProgress(34);
-    }, 350);
-    window.setTimeout(() => {
-      setStage('routing');
-      setProgress(62);
-    }, 1000);
-    window.setTimeout(() => {
-      setStage('filtering');
-      setProgress(84);
-    }, 2200);
+    setProgress(8);
+
+    const startedAt = Date.now();
+    const durationMs = estimateGenerationDurationMs(distanceKm, routeShape);
+
+    progressTimerRef.current = window.setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      const ratio = elapsed / durationMs;
+      const eased = 1 - Math.exp(-2.2 * ratio);
+      const nextProgress = Math.min(99, Math.round(20 + eased * 79));
+
+      if (elapsed > 400) {
+        setStage('filtering');
+      } else if (elapsed > 160) {
+        setStage('sampling');
+      }
+
+      setProgress((current) => Math.max(current, nextProgress));
+    }, 250);
+  }
+
+  function stopProgress() {
+    if (progressTimerRef.current !== null) {
+      window.clearInterval(progressTimerRef.current);
+      progressTimerRef.current = null;
+    }
+  }
+
+  function estimateGenerationDurationMs(distanceKm: number, routeShape: Preferences['routeShape']) {
+    const baseFrames = distanceKm > 12
+      ? 30
+      : distanceKm > 5
+        ? 45
+        : 60;
+    const frames = routeShape === 'simple'
+      ? Math.max(20, Math.round(baseFrames * 0.75))
+      : routeShape === 'explore'
+        ? Math.round(baseFrames * 1.1)
+        : baseFrames;
+    const expectedFrames = Math.max(8, Math.round(frames * 0.92));
+
+    return Math.max(24000, expectedFrames * 4 * 420);
   }
 
   return (
