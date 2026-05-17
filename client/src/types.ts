@@ -33,7 +33,7 @@ export type Preferences = {
 
 export type RouteCandidate = {
   id: string;
-  label: 'quiet' | 'green' | 'random';
+  label: 'recommended';
   labelText: string;
   distanceMeters: number;
   durationMinutes: number;

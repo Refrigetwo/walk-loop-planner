@@ -147,7 +147,7 @@
 
 ## POST /api/route/generate
 
-生成 3 条候选散步路线。
+生成 1-2 条候选散步路线。
 
 ### Request
 
@@ -188,8 +188,8 @@
     "routes": [
       {
         "id": "route_1",
-        "label": "quiet",
-        "labelText": "偏安静",
+        "label": "recommended",
+        "labelText": "推荐路线 1",
         "distanceMeters": 1960,
         "durationMinutes": 24,
         "polyline": [
@@ -198,38 +198,12 @@
         ],
         "summary": "约 2.0km · 24分钟",
         "warnings": []
-      },
-      {
-        "id": "route_2",
-        "label": "green",
-        "labelText": "偏绿道",
-        "distanceMeters": 2030,
-        "durationMinutes": 25,
-        "polyline": [
-          { "lng": 121.4737, "lat": 31.2304 },
-          { "lng": 121.4729, "lat": 31.232 }
-        ],
-        "summary": "约 2.0km · 25分钟",
-        "warnings": []
-      },
-      {
-        "id": "route_3",
-        "label": "random",
-        "labelText": "更随机",
-        "distanceMeters": 1880,
-        "durationMinutes": 23,
-        "polyline": [
-          { "lng": 121.4737, "lat": 31.2304 },
-          { "lng": 121.4751, "lat": 31.2296 }
-        ],
-        "summary": "约 1.9km · 23分钟",
-        "warnings": []
       }
     ],
     "meta": {
       "targetDistanceKm": 2,
-      "distanceRangeMeters": [1800, 2200],
-      "attempts": 18,
+      "distanceRangeMeters": [1900, 2500],
+      "attempts": 12,
       "relaxed": false
     }
   },
@@ -239,9 +213,7 @@
 
 ### Labels
 
-- `quiet` / `偏安静`
-- `green` / `偏绿道`
-- `random` / `更随机`
+- `recommended` / `推荐路线 N`
 
 ### Caching
 

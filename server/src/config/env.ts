@@ -20,7 +20,7 @@ export function getEnv(): Env {
     serverPort: getPort('SERVER_PORT', 3000),
     publicBaseUrl: process.env.PUBLIC_BASE_URL || 'http://localhost:3000',
     appVersion: process.env.npm_package_version || '0.1.0',
-    amapRequestIntervalMs: getPositiveInteger('AMAP_REQUEST_INTERVAL_MS', 700)
+    amapRequestIntervalMs: getPositiveInteger('AMAP_REQUEST_INTERVAL_MS', 350)
   };
 
   return env;

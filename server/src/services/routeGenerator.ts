@@ -1,7 +1,7 @@
 import type { AmapClient, WalkingRoute } from '../clients/amapClient.js';
 import { getDistanceRange } from './distanceRange.js';
 import { AppError } from '../utils/errors.js';
-import { destinationPoint, haversineMeters, type Location } from '../utils/geo.js';
+import { destinationPoint, type Location } from '../utils/geo.js';
 
 export type RouteMode = 'loop' | 'point_to_point';
 
@@ -17,7 +17,7 @@ export type RouteRequest = {
   relaxed: boolean;
 };
 
-type RouteLabel = 'quiet' | 'green' | 'random';
+type RouteLabel = 'recommended';
 
 type GeneratedRoute = {
   id: string;
@@ -80,8 +80,41 @@ export function parseRouteRequest(input: unknown): RouteRequest {
 
 export async function generateRoutes(request: RouteRequest, amapClient: AmapClient): Promise<GenerateRoutesResponse> {
   const range = getDistanceRange(request.targetDistanceKm, request.relaxed);
-  const labels: RouteLabel[] = ['quiet', 'green', 'random'];
-  const routes: GeneratedRoute[] = [];
+  const candidates: Array<{
+    route: WalkingRoute;
+    quality: RouteQuality;
+    distanceScore: number;
+    attempt: number;
+    edgeFitMaxMeters: number;
+    cleanedSpurMeters: number;
+  }> = [];
+  const fallbackCandidates: Array<{
+    route: WalkingRoute;
+    quality: RouteQuality;
+    distanceScore: number;
+    attempt: number;
+    edgeFitMaxMeters: number;
+    cleanedSpurMeters: number;
+  }> = [];
+  const nearMissCandidates: Array<{
+    route: WalkingRoute;
+    quality: RouteQuality;
+    distanceScore: number;
+    attempt: number;
+    edgeFitMaxMeters: number;
+    cleanedSpurMeters: number;
+  }> = [];
+  const maxFrames = request.preferences.randomness < 0.5 ? 20 : 60;
+  const fallbackRange = getFallbackDistanceRange(request.targetDistanceKm);
+  const stats = {
+    outOfRange: 0,
+    edgeMismatch: 0,
+    shortSpur: 0,
+    backtrack: 0,
+    primaryAccepted: 0,
+    fallbackAccepted: 0,
+    nearMissAccepted: 0
+  };
   let attempts = 0;
   const startedAt = Date.now();
 
@@ -93,15 +126,146 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
     preferences: request.preferences
   });
 
-  for (const label of labels) {
-    const route = await findRouteForLabel(request, range, label, amapClient, attempts);
-    attempts = route.nextAttempt;
-    routes.push(route.generatedRoute);
+  for (let i = 0; i < maxFrames; i += 1) {
+    attempts += 1;
+    const frame = createLoopWaypoints(request, attempts);
+    const waypoints = frame.waypoints;
+    logRouteProgress('frame:request', {
+      attempt: attempts,
+      waypointCount: waypoints.length,
+      plannedWidthMeters: Math.round(frame.widthMeters),
+      plannedHeightMeters: Math.round(frame.heightMeters),
+      plannedPerimeterMeters: Math.round(frame.plannedPerimeterMeters),
+      accessMeters: Math.round(frame.accessMeters),
+      angle: Math.round(frame.angle),
+      mode: request.preferences.randomness < 0.5 ? 'fast' : 'quality'
+    });
+
+    const stitched = await stitchWalkingRoute(request.origin, waypoints, amapClient);
+    const walking = stitched.route;
+    const distanceScore = Math.abs(walking.distanceMeters - request.targetDistanceKm * 1000);
+    const inRange = walking.distanceMeters >= range.minMeters && walking.distanceMeters <= range.maxMeters;
+    const inFallbackRange = walking.distanceMeters >= fallbackRange.minMeters && walking.distanceMeters <= fallbackRange.maxMeters;
+    const edgeFitOk = stitched.edgeFitMaxMeters <= getMaxEdgeDeviationMeters(request.targetDistanceKm);
+
+    logRouteProgress('frame:response', {
+      attempt: attempts,
+      distanceMeters: Math.round(walking.distanceMeters),
+      durationMinutes: walking.durationMinutes,
+      inRange,
+      edgeFitMaxMeters: Math.round(stitched.edgeFitMaxMeters),
+      edgeFitOk,
+      cleanedSpurMeters: Math.round(stitched.cleanedSpurMeters),
+      distanceScore: Math.round(distanceScore)
+    });
+
+    if (!edgeFitOk) {
+      stats.edgeMismatch += 1;
+      continue;
+    }
+
+    if (!inFallbackRange) {
+      stats.outOfRange += 1;
+      continue;
+    }
+
+    const quality = calculateRouteQuality(walking.polyline);
+    const score = scoreCandidate({ quality, distanceScore, edgeFitMaxMeters: stitched.edgeFitMaxMeters });
+    logRouteProgress('frame:quality', {
+      attempt: attempts,
+      quality,
+      score: Math.round(score)
+    });
+
+    if (quality.shortSpurMeters === 0 && quality.shortSpurCount === 0 && quality.backtrackMeters < 480) {
+      const candidate = {
+        route: walking,
+        quality,
+        distanceScore,
+        attempt: attempts,
+        edgeFitMaxMeters: stitched.edgeFitMaxMeters,
+        cleanedSpurMeters: stitched.cleanedSpurMeters
+      };
+
+      if (inRange) {
+        candidates.push(candidate);
+        stats.primaryAccepted += 1;
+      } else {
+        fallbackCandidates.push(candidate);
+        stats.fallbackAccepted += 1;
+      }
+
+      if (candidates.length >= 2 || (candidates.length >= 1 && attempts >= 30)) {
+        logRouteProgress('early-stop', {
+          attempts,
+          reason: candidates.length >= 2 ? 'two_clean_candidates' : 'one_clean_candidate_after_extended_search',
+          candidates: candidates.length
+        });
+        break;
+      }
+    } else {
+      nearMissCandidates.push({
+        route: walking,
+        quality,
+        distanceScore,
+        attempt: attempts,
+        edgeFitMaxMeters: stitched.edgeFitMaxMeters,
+        cleanedSpurMeters: stitched.cleanedSpurMeters
+      });
+      stats.nearMissAccepted += 1;
+
+      if (quality.shortSpurCount > 0 || quality.shortSpurMeters > 0) {
+        stats.shortSpur += 1;
+      } else {
+        stats.backtrack += 1;
+      }
+
+      logRouteProgress('frame:discarded', {
+        attempt: attempts,
+        reason: quality.shortSpurCount > 0 || quality.shortSpurMeters > 0 ? 'short_spur_too_much' : 'backtrack_too_long',
+        backtrackMeters: quality.backtrackMeters,
+        shortSpurMeters: quality.shortSpurMeters,
+        shortSpurCount: quality.shortSpurCount
+      });
+    }
+  }
+
+  const usedFallback = candidates.length === 0 && fallbackCandidates.length > 0;
+  const usedNearMiss = candidates.length === 0 && fallbackCandidates.length === 0 && nearMissCandidates.length > 0;
+  const selectedCandidates = (
+    usedNearMiss
+      ? nearMissCandidates
+      : usedFallback
+        ? fallbackCandidates
+        : candidates
+  )
+    .sort((a, b) => scoreCandidate(a) - scoreCandidate(b))
+    .slice(0, usedNearMiss || usedFallback ? 1 : 2);
+
+  const routes = selectedCandidates
+    .map((candidate, index) => toGeneratedRoute(
+      candidate.route,
+      candidate.attempt,
+      index + 1,
+      buildRouteWarnings(candidate.quality, usedFallback, usedNearMiss)
+    ));
+
+  if (routes.length === 0) {
+    logRouteProgress('failed', {
+      attempts,
+      durationMs: Date.now() - startedAt,
+      reason: 'no_qualified_frame_routes',
+      stats
+    });
+    throw new AppError('NO_ROUTE_FOUND', 'No walking route found within the target distance range.', 404);
   }
 
   logRouteProgress('done', {
     attempts,
     durationMs: Date.now() - startedAt,
+    usedFallback,
+    usedNearMiss,
+    stats,
     routes: routes.map((route) => ({
       id: route.id,
       label: route.label,
@@ -122,209 +286,74 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
   };
 }
 
-async function findRouteForLabel(
-  request: RouteRequest,
-  range: { minMeters: number; maxMeters: number },
-  label: RouteLabel,
-  amapClient: AmapClient,
-  startAttempt: number
-) {
-  const maxAttemptsPerLabel = 6;
-  const candidates: Array<{
-    route: WalkingRoute;
-    quality: RouteQuality;
-    distanceScore: number;
-    attempt: number;
-  }> = [];
-  let attempts = startAttempt;
-
-  logRouteProgress('label:start', { label, startAttempt });
-
-  for (let i = 0; i < maxAttemptsPerLabel; i += 1) {
-    attempts += 1;
-    const waypoints = createLoopWaypoints(request, label, attempts);
-    logRouteProgress('candidate:request', {
-      label,
-      attempt: attempts,
-      strategy: attempts % 3 === 0 ? 'random-fallback' : 'frame',
-      waypointCount: waypoints.length
-    });
-    const walking = await stitchWalkingRoute(request.origin, waypoints, amapClient);
-    const distanceScore = Math.abs(walking.distanceMeters - request.targetDistanceKm * 1000);
-    const inRange = walking.distanceMeters >= range.minMeters && walking.distanceMeters <= range.maxMeters;
-
-    logRouteProgress('candidate:response', {
-      label,
-      attempt: attempts,
-      distanceMeters: Math.round(walking.distanceMeters),
-      durationMinutes: walking.durationMinutes,
-      inRange,
-      distanceScore: Math.round(distanceScore)
-    });
-
-    if (inRange) {
-      const quality = calculateRouteQuality(walking.polyline);
-      logRouteProgress('candidate:quality', {
-        label,
-        attempt: attempts,
-        quality,
-        score: Math.round(scoreCandidate({ quality, distanceScore }))
-      });
-      candidates.push({
-        route: walking,
-        quality,
-        distanceScore,
-        attempt: attempts
-      });
-    }
-  }
-
-  if (candidates.length < 2) {
-    logRouteProgress('fallback:start', {
-      label,
-      reason: 'not_enough_in_range_candidates',
-      candidates: candidates.length
-    });
-
-    for (let i = 0; i < 3; i += 1) {
-      attempts += 1;
-      const waypoints = createRandomFallbackWaypoints(request, label, attempts);
-      logRouteProgress('candidate:request', {
-        label,
-        attempt: attempts,
-        strategy: 'extra-random-fallback',
-        waypointCount: waypoints.length
-      });
-      const walking = await stitchWalkingRoute(request.origin, waypoints, amapClient);
-      const distanceScore = Math.abs(walking.distanceMeters - request.targetDistanceKm * 1000);
-      const inRange = walking.distanceMeters >= range.minMeters && walking.distanceMeters <= range.maxMeters;
-
-      logRouteProgress('candidate:response', {
-        label,
-        attempt: attempts,
-        distanceMeters: Math.round(walking.distanceMeters),
-        durationMinutes: walking.durationMinutes,
-        inRange,
-        distanceScore: Math.round(distanceScore)
-      });
-
-      if (inRange) {
-        const quality = calculateRouteQuality(walking.polyline);
-        logRouteProgress('candidate:quality', {
-          label,
-          attempt: attempts,
-          quality,
-          score: Math.round(scoreCandidate({ quality, distanceScore }))
-        });
-        candidates.push({
-          route: walking,
-          quality,
-          distanceScore,
-          attempt: attempts
-        });
-      }
-    }
-  }
-
-  if (candidates.length === 0) {
-    logRouteProgress('label:failed', {
-      label,
-      attempts,
-      reason: 'no_in_range_candidates'
-    });
-    throw new AppError('NO_ROUTE_FOUND', 'No walking route found within the target distance range.', 404);
-  }
-
-  const acceptable = candidates.filter((candidate) => candidate.quality.backtrackMeters < 300);
-  const pool = acceptable.length > 0 ? acceptable : candidates;
-  const selected = pool.sort((a, b) => {
-    const scoreA = scoreCandidate(a);
-    const scoreB = scoreCandidate(b);
-    return scoreA - scoreB;
-  })[0];
-  const warnings = selected.quality.backtrackMeters >= 200 ? ['路线包含少量折返路段'] : [];
-
-  logRouteProgress('label:selected', {
-    label,
-    attempts,
-    candidates: candidates.length,
-    acceptable: acceptable.length,
-    selectedAttempt: selected.attempt,
-    distanceMeters: Math.round(selected.route.distanceMeters),
-    quality: selected.quality,
-    score: Math.round(scoreCandidate(selected)),
-    warnings
-  });
+function getFallbackDistanceRange(targetDistanceKm: number) {
+  const targetMeters = targetDistanceKm * 1000;
 
   return {
-    generatedRoute: toGeneratedRoute(label, selected.route, selected.attempt, warnings),
-    nextAttempt: attempts
+    minMeters: Math.round(targetMeters * 0.95),
+    maxMeters: Math.round(targetMeters * 1.25)
   };
 }
 
-function createLoopWaypoints(request: RouteRequest, label: RouteLabel, seed: number) {
+function createLoopWaypoints(request: RouteRequest, seed: number) {
   const targetMeters = request.targetDistanceKm * 1000;
   const randomness = request.preferences.randomness;
-  const angle = frameAngle(seed, label, randomness);
-  const frame = createFrameCandidate(targetMeters, label, seed, randomness);
-  const center = destinationPoint(request.origin, frame.forwardOffsetMeters, angle);
-  const forward = destinationPoint(center, frame.heightMeters / 2, angle);
-  const back = destinationPoint(center, frame.heightMeters / 2, angle + 180);
-  const forwardLeft = destinationPoint(forward, frame.widthMeters / 2, angle - 90);
-  const forwardRight = destinationPoint(forward, frame.widthMeters / 2, angle + 90);
-  const backLeft = destinationPoint(back, frame.widthMeters / 2, angle - 90);
-  const backRight = destinationPoint(back, frame.widthMeters / 2, angle + 90);
+  const angle = frameAngle(seed, randomness);
+  const frame = createFrameCandidate(targetMeters, seed, randomness);
+  const firstCorner = destinationPoint(
+    destinationPoint(request.origin, frame.accessForwardMeters, angle),
+    frame.accessSideMeters,
+    angle + frame.sideSign * 90
+  );
+  const secondCorner = destinationPoint(firstCorner, frame.widthMeters, angle + frame.sideSign * 90);
+  const thirdCorner = destinationPoint(secondCorner, frame.heightMeters, angle);
+  const fourthCorner = destinationPoint(thirdCorner, frame.widthMeters, angle - frame.sideSign * 90);
+  const clockwise = seed % 2 === 0;
+  const waypoints = clockwise
+    ? [firstCorner, secondCorner, thirdCorner, fourthCorner]
+    : [firstCorner, fourthCorner, thirdCorner, secondCorner];
 
-  if (seed % 3 === 0) {
-    return createRandomFallbackWaypoints(request, label, seed);
-  }
-
-  if (seed % 2 === 0) {
-    return [forwardLeft, forwardRight, backRight, backLeft];
-  }
-
-  return [forwardRight, backRight, backLeft, forwardLeft];
+  return {
+    waypoints,
+    widthMeters: frame.widthMeters,
+    heightMeters: frame.heightMeters,
+    plannedPerimeterMeters: frame.plannedPerimeterMeters,
+    accessMeters: Math.hypot(frame.accessForwardMeters, frame.accessSideMeters),
+    angle
+  };
 }
 
-function createFrameCandidate(targetMeters: number, label: RouteLabel, seed: number, randomness: number) {
-  const perimeterScaleOptions = [0.22, 0.27, 0.32];
-  const perimeterScale = perimeterScaleOptions[seed % perimeterScaleOptions.length] + (label === 'random' ? 0.02 : label === 'green' ? 0.01 : 0);
-  const widthRatio = label === 'random' ? 0.58 : label === 'green' ? 0.66 : 0.74;
-  const jitter = 1 + (pseudoRandom(seed + 21) - 0.5) * randomness * 0.35;
-  const widthMeters = Math.max(180, targetMeters * perimeterScale * widthRatio * jitter);
-  const heightMeters = Math.max(220, targetMeters * perimeterScale * (2 - widthRatio) / 1.25 / jitter);
+function createFrameCandidate(targetMeters: number, seed: number, randomness: number) {
+  const perimeterScales = randomness < 0.5
+    ? [0.5, 0.58, 0.66, 0.74, 0.84]
+    : [0.42, 0.46, 0.5, 0.54, 0.58, 0.62, 0.66, 0.7, 0.74, 0.78, 0.84, 0.9, 0.98, 1.08, 1.18];
+  const plannedPerimeterMeters = targetMeters * perimeterScales[(seed - 1) % perimeterScales.length];
+  const halfPerimeter = plannedPerimeterMeters / 2;
+  const widthRatio = 0.36 + pseudoRandom(seed + 23) * 0.26;
+  const jitter = 1 + (pseudoRandom(seed + 21) - 0.5) * randomness * 0.18;
+  const widthMeters = Math.max(180, Math.min(halfPerimeter - 160, halfPerimeter * widthRatio * jitter));
+  const heightMeters = Math.max(160, halfPerimeter - widthMeters);
+  const accessForwardMeters = 35 + pseudoRandom(seed + 41) * 95;
+  const accessSideMeters = 30 + pseudoRandom(seed + 43) * 85;
 
   return {
     widthMeters,
     heightMeters,
-    forwardOffsetMeters: Math.max(80, heightMeters * 0.12)
+    plannedPerimeterMeters,
+    accessForwardMeters,
+    accessSideMeters,
+    sideSign: seed % 3 === 0 ? -1 : 1
   };
 }
 
-function createRandomFallbackWaypoints(request: RouteRequest, label: RouteLabel, seed: number) {
-  const targetMeters = request.targetDistanceKm * 1000;
-  const baseRadius = targetMeters / 5.2;
-  const angle = frameAngle(seed, label, request.preferences.randomness);
-  const spread = label === 'quiet' ? 95 : label === 'green' ? 120 : 150;
-  const radius = Math.max(140, baseRadius * (1 + (pseudoRandom(seed + 13) - 0.5) * 0.25));
-  const pointA = destinationPoint(request.origin, radius, angle - spread / 2);
-  const pointB = destinationPoint(request.origin, radius, angle + spread / 2);
-
-  if (haversineMeters(pointA, pointB) < 100) {
-    return [destinationPoint(request.origin, radius, angle)];
-  }
-
-  return [pointA, pointB];
-}
-
-function frameAngle(seed: number, label: RouteLabel, randomness: number) {
+function frameAngle(seed: number, randomness: number) {
   const cardinal = [0, 90, 180, 270];
-  const base = cardinal[(seed + (label === 'green' ? 1 : label === 'random' ? 2 : 0)) % cardinal.length];
-  const rotation = (pseudoRandom(seed + 31) - 0.5) * (12 + randomness * 18);
+  const base = cardinal[seed % cardinal.length];
+  const rotation = (pseudoRandom(seed + 31) - 0.5) * 40 * Math.max(0.35, randomness);
   return base + rotation;
 }
 
-function scoreCandidate(candidate: { quality: RouteQuality; distanceScore: number }) {
+function scoreCandidate(candidate: { quality: RouteQuality; distanceScore: number; edgeFitMaxMeters: number }) {
   const quality = candidate.quality;
   const backtrackPenalty = quality.backtrackMeters >= 300
     ? 10000 + quality.backtrackMeters * 20
@@ -335,59 +364,64 @@ function scoreCandidate(candidate: { quality: RouteQuality; distanceScore: numbe
   const compactPenalty = Math.max(0, 0.18 - quality.spreadRatio) * 2200;
   const turnPenalty = quality.turnCount * 22;
   const tinySegmentPenalty = quality.shortSegmentCount * 10;
+  const shortSpurPenalty = quality.shortSpurMeters * 32 + quality.shortSpurCount * 450;
+  const edgePenalty = candidate.edgeFitMaxMeters * 6;
 
   return candidate.distanceScore * 0.35
     + backtrackPenalty
+    + shortSpurPenalty
     + turnPenalty
     + tinySegmentPenalty
     + compactPenalty
+    + edgePenalty
     - straightReward;
 }
 
-async function stitchWalkingRoute(origin: Location, waypoints: Location[], amapClient: AmapClient): Promise<WalkingRoute> {
+async function stitchWalkingRoute(origin: Location, waypoints: Location[], amapClient: AmapClient): Promise<{
+  route: WalkingRoute;
+  edgeFitMaxMeters: number;
+  cleanedSpurMeters: number;
+}> {
   const points = [origin, ...waypoints, origin];
   const route: WalkingRoute = {
     distanceMeters: 0,
     durationMinutes: 0,
     polyline: []
   };
+  let edgeFitMaxMeters = 0;
 
   for (let i = 0; i < points.length - 1; i += 1) {
     const segment = await amapClient.walkingRoute(points[i], points[i + 1]);
     route.distanceMeters += segment.distanceMeters;
     route.durationMinutes += segment.durationMinutes;
     route.polyline.push(...dedupeJoin(route.polyline, segment.polyline));
+    edgeFitMaxMeters = Math.max(edgeFitMaxMeters, calculateEdgeDeviation(points[i], points[i + 1], segment.polyline));
   }
 
-  return route;
+  const cleaned = cleanShortSpurs(route.polyline);
+  if (cleaned.removedMeters > 0) {
+    const remainingRatio = Math.max(0.1, (route.distanceMeters - cleaned.removedMeters) / Math.max(1, route.distanceMeters));
+    route.distanceMeters = Math.max(1, route.distanceMeters - cleaned.removedMeters);
+    route.durationMinutes = Math.max(1, Math.round(route.durationMinutes * remainingRatio));
+    route.polyline = cleaned.polyline;
+  }
+
+  return { route, edgeFitMaxMeters, cleanedSpurMeters: cleaned.removedMeters };
 }
 
-function toGeneratedRoute(label: RouteLabel, route: WalkingRoute, index: number, warnings: string[] = []): GeneratedRoute {
-  const labelText = getLabelText(label);
+function toGeneratedRoute(route: WalkingRoute, attempt: number, index: number, warnings: string[] = []): GeneratedRoute {
   const distanceKm = route.distanceMeters / 1000;
 
   return {
-    id: `route_${index}_${label}`,
-    label,
-    labelText,
+    id: `route_${attempt}_recommended_${index}`,
+    label: 'recommended',
+    labelText: `推荐路线 ${index}`,
     distanceMeters: Math.round(route.distanceMeters),
     durationMinutes: Math.max(1, Math.round(route.durationMinutes)),
     polyline: route.polyline,
     summary: `约 ${distanceKm.toFixed(1)}km · ${Math.max(1, Math.round(route.durationMinutes))}分钟`,
     warnings
   };
-}
-
-function getLabelText(label: RouteLabel) {
-  if (label === 'quiet') {
-    return '偏安静';
-  }
-
-  if (label === 'green') {
-    return '偏绿道';
-  }
-
-  return '更随机';
 }
 
 function dedupeJoin(existing: Location[], next: Location[]) {
@@ -401,14 +435,106 @@ function dedupeJoin(existing: Location[], next: Location[]) {
   return next;
 }
 
-function seededAngle(seed: number, label: RouteLabel, randomness: number) {
-  const offset = label === 'quiet' ? 15 : label === 'green' ? 135 : 255;
-  return (offset + pseudoRandom(seed) * 360 * (0.35 + randomness * 0.65)) % 360;
+function cleanShortSpurs(polyline: Location[]) {
+  let current = polyline;
+  let removedMeters = 0;
+
+  for (let pass = 0; pass < 20; pass += 1) {
+    const cleaned = removeOneSpurPass(current);
+    current = cleaned.polyline;
+    removedMeters += cleaned.removedMeters;
+
+    if (cleaned.removedMeters === 0) {
+      break;
+    }
+  }
+
+  return {
+    polyline: current,
+    removedMeters: Math.round(removedMeters)
+  };
+}
+
+function removeOneSpurPass(polyline: Location[]) {
+  if (polyline.length < 4) {
+    return { polyline, removedMeters: 0 };
+  }
+
+  const origin = polyline[0];
+  const points = polyline.map((point) => projectMeters(origin, point));
+  const cumulative = [0];
+
+  for (let i = 1; i < points.length; i += 1) {
+    cumulative[i] = cumulative[i - 1] + pointDistance(points[i - 1], points[i]);
+  }
+
+  const total = cumulative.at(-1) || 0;
+
+  for (let i = 0; i < points.length - 2; i += 1) {
+    if (cumulative[i] < 80 || total - cumulative[i] < 80) {
+      continue;
+    }
+
+    for (let j = i + 2; j < points.length; j += 1) {
+      const traveled = cumulative[j] - cumulative[i];
+
+      if (traveled > 420) {
+        break;
+      }
+
+      if (traveled < 18 || total - cumulative[j] < 80) {
+        continue;
+      }
+
+      const directDistance = pointDistance(points[i], points[j]);
+      const detourRatio = directDistance / traveled;
+      const returnedClose = directDistance <= 30;
+      const nearlyCanceled = directDistance <= 70 && detourRatio <= 0.34;
+
+      if (!returnedClose && !nearlyCanceled) {
+        continue;
+      }
+
+      return {
+        polyline: [
+          ...polyline.slice(0, i + 1),
+          ...polyline.slice(j)
+        ],
+        removedMeters: Math.max(0, traveled - directDistance)
+      };
+    }
+  }
+
+  return { polyline, removedMeters: 0 };
 }
 
 function pseudoRandom(seed: number) {
   const value = Math.sin(seed * 9301 + 49297) * 233280;
   return value - Math.floor(value);
+}
+
+function getMaxEdgeDeviationMeters(targetDistanceKm: number) {
+  return Math.max(180, targetDistanceKm * 1000 * 0.16);
+}
+
+function calculateEdgeDeviation(start: Location, end: Location, polyline: Location[]) {
+  if (polyline.length === 0) {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  const projectedStart = projectMeters(start, start);
+  const projectedEnd = projectMeters(start, end);
+  const plannedSegment = {
+    ax: projectedStart.x,
+    ay: projectedStart.y,
+    bx: projectedEnd.x,
+    by: projectedEnd.y
+  };
+
+  return polyline.reduce((maxDistance, point) => {
+    const projectedPoint = projectMeters(start, point);
+    return Math.max(maxDistance, pointToBasicSegmentDistance(projectedPoint, plannedSegment));
+  }, 0);
 }
 
 function parseLocation(input: unknown) {
@@ -429,6 +555,8 @@ function parseLocation(input: unknown) {
 
 type RouteQuality = {
   backtrackMeters: number;
+  shortSpurMeters: number;
+  shortSpurCount: number;
   longStraightMeters: number;
   veryLongStraightMeters: number;
   turnCount: number;
@@ -439,17 +567,42 @@ type RouteQuality = {
 function calculateRouteQuality(polyline: Location[]): RouteQuality {
   const segments = buildSegments(polyline);
   const backtrackMeters = calculateBacktrackMeters(segments);
+  const shortSpurs = calculateShortSpurs(polyline);
   const straight = calculateStraightStats(segments);
   const bounds = calculateBounds(segments);
 
   return {
     backtrackMeters,
+    shortSpurMeters: shortSpurs.shortSpurMeters,
+    shortSpurCount: shortSpurs.shortSpurCount,
     longStraightMeters: straight.longStraightMeters,
     veryLongStraightMeters: straight.veryLongStraightMeters,
     turnCount: straight.turnCount,
     shortSegmentCount: segments.filter((segment) => segment.lengthMeters < 25).length,
     spreadRatio: bounds.spreadRatio
   };
+}
+
+function buildRouteWarnings(quality: RouteQuality, usedFallback = false, usedNearMiss = false) {
+  const warnings: string[] = [];
+
+  if (usedFallback) {
+    warnings.push('路线距离略偏离目标');
+  }
+
+  if (usedNearMiss) {
+    warnings.push('未找到完美路线，已返回最接近候选');
+  }
+
+  if (quality.backtrackMeters >= 200) {
+    warnings.push('路线包含少量折返路段');
+  }
+
+  if (quality.shortSpurMeters >= 60 || quality.shortSpurCount > 0) {
+    warnings.push('路线包含少量短折返');
+  }
+
+  return warnings;
 }
 
 function calculateBacktrackMeters(segments: ProjectedSegment[]) {
@@ -469,22 +622,118 @@ function calculateBacktrackMeters(segments: ProjectedSegment[]) {
         continue;
       }
 
-      const directionSimilarity = Math.abs(current.unitX * other.unitX + current.unitY * other.unitY);
-      if (directionSimilarity < 0.72) {
+      const reverseSimilarity = -(current.unitX * other.unitX + current.unitY * other.unitY);
+      if (reverseSimilarity < 0.72) {
         continue;
       }
 
       const distance = segmentDistanceMeters(current, other);
-      if (distance > 45) {
+      if (distance > 35) {
         continue;
       }
 
       const length = Math.min(current.lengthMeters, other.lengthMeters);
-      score += length * (1 - distance / 45) * directionSimilarity;
+      score += length * (1 - distance / 35) * reverseSimilarity;
     }
   }
 
   return Math.round(score);
+}
+
+function calculateShortSpurs(polyline: Location[]) {
+  if (polyline.length < 3) {
+    return {
+      shortSpurMeters: 0,
+      shortSpurCount: 0
+    };
+  }
+
+  const origin = polyline[0];
+  const points = polyline.map((point) => projectMeters(origin, point));
+  const cumulative = [0];
+
+  for (let i = 1; i < points.length; i += 1) {
+    cumulative[i] = cumulative[i - 1] + pointDistance(points[i - 1], points[i]);
+  }
+
+  const total = cumulative.at(-1) || 0;
+  let shortSpurMeters = 0;
+  let shortSpurCount = 0;
+  let skipUntil = -1;
+
+  for (let i = 0; i < points.length - 2; i += 1) {
+    if (i <= skipUntil || cumulative[i] < 80 || total - cumulative[i] < 80) {
+      continue;
+    }
+
+    for (let j = i + 2; j < points.length; j += 1) {
+      const traveled = cumulative[j] - cumulative[i];
+
+      if (traveled > 170) {
+        break;
+      }
+
+      if (traveled < 24 || total - cumulative[j] < 80) {
+        continue;
+      }
+
+      const directDistance = pointDistance(points[i], points[j]);
+      const detourRatio = directDistance / traveled;
+      const returnedClose = directDistance <= 24;
+      const nearlyCanceled = directDistance <= 42 && detourRatio <= 0.28;
+
+      if (!returnedClose && !nearlyCanceled) {
+        continue;
+      }
+
+      shortSpurMeters += Math.round(traveled - directDistance);
+      shortSpurCount += 1;
+      skipUntil = j;
+      break;
+    }
+  }
+
+  shortSpurMeters += Math.round(calculateAdjacentHairpinMeters(points, cumulative, total));
+
+  return {
+    shortSpurMeters,
+    shortSpurCount
+  };
+}
+
+function calculateAdjacentHairpinMeters(points: Array<{ x: number; y: number }>, cumulative: number[], total: number) {
+  let score = 0;
+
+  for (let i = 1; i < points.length - 1; i += 1) {
+    if (cumulative[i - 1] < 80 || total - cumulative[i + 1] < 80) {
+      continue;
+    }
+
+    const before = {
+      x: points[i].x - points[i - 1].x,
+      y: points[i].y - points[i - 1].y
+    };
+    const after = {
+      x: points[i + 1].x - points[i].x,
+      y: points[i + 1].y - points[i].y
+    };
+    const beforeLength = Math.hypot(before.x, before.y);
+    const afterLength = Math.hypot(after.x, after.y);
+
+    if (beforeLength < 8 || afterLength < 8 || beforeLength + afterLength > 120) {
+      continue;
+    }
+
+    const reverseSimilarity = -((before.x / beforeLength) * (after.x / afterLength)
+      + (before.y / beforeLength) * (after.y / afterLength));
+    const netDistance = pointDistance(points[i - 1], points[i + 1]);
+
+    if (reverseSimilarity >= 0.75 && netDistance <= Math.max(18, (beforeLength + afterLength) * 0.35)) {
+      score += beforeLength + afterLength - netDistance;
+    }
+  }
+
+  return score;
 }
 
 function calculateStraightStats(segments: ProjectedSegment[]) {
@@ -619,6 +868,13 @@ function segmentDistanceMeters(a: ProjectedSegment, b: ProjectedSegment) {
 }
 
 function pointToSegmentDistance(point: { x: number; y: number }, segment: ProjectedSegment) {
+  return pointToBasicSegmentDistance(point, segment);
+}
+
+function pointToBasicSegmentDistance(
+  point: { x: number; y: number },
+  segment: { ax: number; ay: number; bx: number; by: number }
+) {
   const dx = segment.bx - segment.ax;
   const dy = segment.by - segment.ay;
   const lengthSquared = dx * dx + dy * dy;

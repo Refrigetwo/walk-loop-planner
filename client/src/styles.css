@@ -405,6 +405,12 @@ button:disabled {
   gap: 8px;
 }
 
+.resultCount {
+  color: #526159;
+  font-size: 13px;
+  font-weight: 800;
+}
+
 .routeCard {
   display: grid;
   gap: 4px;

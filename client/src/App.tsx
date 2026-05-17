@@ -269,7 +269,7 @@ export function App() {
         <div className="actionRow">
           <button type="button" className="primaryButton" disabled={!canGenerate} onClick={() => handleGenerate(false)}>
             {runningStages.includes(stage) ? <Loader2 className="spin" size={18} /> : <RotateCw size={18} />}
-            生成 3 条路线
+            生成路线
           </button>
           <span>闭环模式</span>
         </div>
@@ -297,6 +297,10 @@ export function App() {
               )}
             </div>
           </div>
+        )}
+
+        {routes.length > 0 && (
+          <div className="resultCount">找到 {routes.length} 条路线</div>
         )}
 
         {routes.length > 0 && (

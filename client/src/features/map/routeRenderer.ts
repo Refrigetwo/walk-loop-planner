@@ -2,9 +2,7 @@ import type { RouteCandidate } from '../../types';
 import type { AMapInstance, AMapNamespace, RouteOverlay } from './mapTypes';
 
 const ROUTE_COLORS: Record<RouteCandidate['label'], string> = {
-  quiet: '#2563eb',
-  green: '#059669',
-  random: '#f97316'
+  recommended: '#2563eb'
 };
 
 export function createRouteRenderer(amap: AMapNamespace, map: AMapInstance) {
