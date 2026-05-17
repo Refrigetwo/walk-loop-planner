@@ -23,13 +23,15 @@ export async function generateRoutes(input: {
   targetDistanceKm: number;
   preferences: Preferences;
   relaxed: boolean;
+  debug: boolean;
 }) {
   return post<RouteGenerateResponse>('/api/route/generate', {
     origin: input.origin,
     targetDistanceKm: input.targetDistanceKm,
     mode: 'loop',
     preferences: input.preferences,
-    relaxed: input.relaxed
+    relaxed: input.relaxed,
+    debug: input.debug
   });
 }
 

@@ -9,6 +9,7 @@ export type RouteRequest = {
   origin: Location;
   targetDistanceKm: number;
   mode: RouteMode;
+  debug: boolean;
   preferences: {
     avoidMainRoads: boolean;
     preferGreen: boolean;
@@ -30,6 +31,27 @@ type GeneratedRoute = {
   warnings: string[];
 };
 
+type RouteDebugStatus = 'accepted' | 'near_miss' | 'out_of_range' | 'edge_mismatch';
+
+type RouteDebugAttempt = {
+  attempt: number;
+  status: RouteDebugStatus;
+  reason: string;
+  distanceMeters: number;
+  durationMinutes: number;
+  plannedWidthMeters: number;
+  plannedHeightMeters: number;
+  plannedPerimeterMeters: number;
+  accessMeters: number;
+  angle: number;
+  edgeFitMaxMeters: number;
+  cleanedSpurMeters: number;
+  score?: number;
+  selected: boolean;
+  framePolyline: Location[];
+  routePolyline: Location[];
+};
+
 export type GenerateRoutesResponse = {
   routes: GeneratedRoute[];
   meta: {
@@ -37,6 +59,7 @@ export type GenerateRoutesResponse = {
     distanceRangeMeters: [number, number];
     attempts: number;
     relaxed: boolean;
+    debugAttempts?: RouteDebugAttempt[];
   };
 };
 
@@ -69,6 +92,7 @@ export function parseRouteRequest(input: unknown): RouteRequest {
     origin,
     targetDistanceKm,
     mode,
+    debug: Boolean(body.debug),
     preferences: {
       avoidMainRoads: Boolean(preferences.avoidMainRoads),
       preferGreen: Boolean(preferences.preferGreen),
@@ -115,6 +139,7 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
     fallbackAccepted: 0,
     nearMissAccepted: 0
   };
+  const debugAttempts: RouteDebugAttempt[] = [];
   let attempts = 0;
   const startedAt = Date.now();
 
@@ -130,6 +155,7 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
     attempts += 1;
     const frame = createLoopWaypoints(request, attempts);
     const waypoints = frame.waypoints;
+    const framePolyline = [request.origin, ...waypoints, request.origin];
     logRouteProgress('frame:request', {
       attempt: attempts,
       waypointCount: waypoints.length,
@@ -161,11 +187,31 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
 
     if (!edgeFitOk) {
       stats.edgeMismatch += 1;
+      pushDebugAttempt(debugAttempts, request.debug, {
+        attempt: attempts,
+        status: 'edge_mismatch',
+        reason: 'edge_mismatch',
+        route: walking,
+        frame,
+        framePolyline,
+        edgeFitMaxMeters: stitched.edgeFitMaxMeters,
+        cleanedSpurMeters: stitched.cleanedSpurMeters
+      });
       continue;
     }
 
     if (!inFallbackRange) {
       stats.outOfRange += 1;
+      pushDebugAttempt(debugAttempts, request.debug, {
+        attempt: attempts,
+        status: 'out_of_range',
+        reason: 'out_of_range',
+        route: walking,
+        frame,
+        framePolyline,
+        edgeFitMaxMeters: stitched.edgeFitMaxMeters,
+        cleanedSpurMeters: stitched.cleanedSpurMeters
+      });
       continue;
     }
 
@@ -177,7 +223,7 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
       score: Math.round(score)
     });
 
-    if (quality.shortSpurMeters === 0 && quality.shortSpurCount === 0 && quality.backtrackMeters < 480) {
+    if (quality.shortSpurMeters <= 10 && quality.backtrackMeters < 480) {
       const candidate = {
         route: walking,
         quality,
@@ -194,6 +240,17 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
         fallbackCandidates.push(candidate);
         stats.fallbackAccepted += 1;
       }
+      pushDebugAttempt(debugAttempts, request.debug, {
+        attempt: attempts,
+        status: 'accepted',
+        reason: inRange ? 'accepted' : 'fallback_accepted',
+        route: walking,
+        frame,
+        framePolyline,
+        edgeFitMaxMeters: stitched.edgeFitMaxMeters,
+        cleanedSpurMeters: stitched.cleanedSpurMeters,
+        score
+      });
 
       if (candidates.length >= 2 || (candidates.length >= 1 && attempts >= 30)) {
         logRouteProgress('early-stop', {
@@ -227,6 +284,17 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
         shortSpurMeters: quality.shortSpurMeters,
         shortSpurCount: quality.shortSpurCount
       });
+      pushDebugAttempt(debugAttempts, request.debug, {
+        attempt: attempts,
+        status: 'near_miss',
+        reason: quality.shortSpurCount > 0 || quality.shortSpurMeters > 0 ? 'short_spur_too_much' : 'backtrack_too_long',
+        route: walking,
+        frame,
+        framePolyline,
+        edgeFitMaxMeters: stitched.edgeFitMaxMeters,
+        cleanedSpurMeters: stitched.cleanedSpurMeters,
+        score
+      });
     }
   }
 
@@ -249,6 +317,10 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
       index + 1,
       buildRouteWarnings(candidate.quality, usedFallback, usedNearMiss)
     ));
+  const selectedAttempts = new Set(selectedCandidates.map((candidate) => candidate.attempt));
+  for (const debugAttempt of debugAttempts) {
+    debugAttempt.selected = selectedAttempts.has(debugAttempt.attempt);
+  }
 
   if (routes.length === 0) {
     logRouteProgress('failed', {
@@ -281,7 +353,8 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
       targetDistanceKm: request.targetDistanceKm,
       distanceRangeMeters: [range.minMeters, range.maxMeters] as [number, number],
       attempts,
-      relaxed: request.relaxed
+      relaxed: request.relaxed,
+      ...(request.debug ? { debugAttempts } : {})
     }
   };
 }
@@ -293,6 +366,61 @@ function getFallbackDistanceRange(targetDistanceKm: number) {
     minMeters: Math.round(targetMeters * 0.95),
     maxMeters: Math.round(targetMeters * 1.25)
   };
+}
+
+function pushDebugAttempt(
+  debugAttempts: RouteDebugAttempt[],
+  enabled: boolean,
+  input: {
+    attempt: number;
+    status: RouteDebugStatus;
+    reason: string;
+    route: WalkingRoute;
+    frame: ReturnType<typeof createLoopWaypoints>;
+    framePolyline: Location[];
+    edgeFitMaxMeters: number;
+    cleanedSpurMeters: number;
+    score?: number;
+  }
+) {
+  if (!enabled) {
+    return;
+  }
+
+  debugAttempts.push({
+    attempt: input.attempt,
+    status: input.status,
+    reason: input.reason,
+    distanceMeters: Math.round(input.route.distanceMeters),
+    durationMinutes: input.route.durationMinutes,
+    plannedWidthMeters: Math.round(input.frame.widthMeters),
+    plannedHeightMeters: Math.round(input.frame.heightMeters),
+    plannedPerimeterMeters: Math.round(input.frame.plannedPerimeterMeters),
+    accessMeters: Math.round(input.frame.accessMeters),
+    angle: Math.round(input.frame.angle),
+    edgeFitMaxMeters: Math.round(input.edgeFitMaxMeters),
+    cleanedSpurMeters: Math.round(input.cleanedSpurMeters),
+    score: input.score === undefined ? undefined : Math.round(input.score),
+    selected: false,
+    framePolyline: input.framePolyline,
+    routePolyline: simplifyDebugPolyline(input.route.polyline, 90)
+  });
+}
+
+function simplifyDebugPolyline(polyline: Location[], maxPoints: number) {
+  if (polyline.length <= maxPoints) {
+    return polyline;
+  }
+
+  const result: Location[] = [polyline[0]];
+  const step = (polyline.length - 2) / Math.max(1, maxPoints - 2);
+
+  for (let i = 1; i < maxPoints - 1; i += 1) {
+    result.push(polyline[Math.round(i * step)]);
+  }
+
+  result.push(polyline[polyline.length - 1]);
+  return result;
 }
 
 function createLoopWaypoints(request: RouteRequest, seed: number) {
@@ -441,12 +569,21 @@ function cleanShortSpurs(polyline: Location[]) {
 
   for (let pass = 0; pass < 20; pass += 1) {
     const cleaned = removeOneSpurPass(current);
-    current = cleaned.polyline;
-    removedMeters += cleaned.removedMeters;
 
     if (cleaned.removedMeters === 0) {
-      break;
+      const hairpinCleaned = removeOneAdjacentHairpinPass(current);
+      current = hairpinCleaned.polyline;
+      removedMeters += hairpinCleaned.removedMeters;
+
+      if (hairpinCleaned.removedMeters === 0) {
+        break;
+      }
+
+      continue;
     }
+
+    current = cleaned.polyline;
+    removedMeters += cleaned.removedMeters;
   }
 
   return {
@@ -488,8 +625,8 @@ function removeOneSpurPass(polyline: Location[]) {
 
       const directDistance = pointDistance(points[i], points[j]);
       const detourRatio = directDistance / traveled;
-      const returnedClose = directDistance <= 30;
-      const nearlyCanceled = directDistance <= 70 && detourRatio <= 0.34;
+      const returnedClose = directDistance <= 45;
+      const nearlyCanceled = directDistance <= 85 && detourRatio <= 0.42;
 
       if (!returnedClose && !nearlyCanceled) {
         continue;
@@ -503,6 +640,62 @@ function removeOneSpurPass(polyline: Location[]) {
         removedMeters: Math.max(0, traveled - directDistance)
       };
     }
+  }
+
+  return { polyline, removedMeters: 0 };
+}
+
+function removeOneAdjacentHairpinPass(polyline: Location[]) {
+  if (polyline.length < 4) {
+    return { polyline, removedMeters: 0 };
+  }
+
+  const origin = polyline[0];
+  const points = polyline.map((point) => projectMeters(origin, point));
+  const cumulative = [0];
+
+  for (let i = 1; i < points.length; i += 1) {
+    cumulative[i] = cumulative[i - 1] + pointDistance(points[i - 1], points[i]);
+  }
+
+  const total = cumulative.at(-1) || 0;
+
+  for (let i = 1; i < points.length - 1; i += 1) {
+    if (cumulative[i - 1] < 80 || total - cumulative[i + 1] < 80) {
+      continue;
+    }
+
+    const before = {
+      x: points[i].x - points[i - 1].x,
+      y: points[i].y - points[i - 1].y
+    };
+    const after = {
+      x: points[i + 1].x - points[i].x,
+      y: points[i + 1].y - points[i].y
+    };
+    const beforeLength = Math.hypot(before.x, before.y);
+    const afterLength = Math.hypot(after.x, after.y);
+    const traveled = beforeLength + afterLength;
+
+    if (beforeLength < 8 || afterLength < 8 || traveled > 180) {
+      continue;
+    }
+
+    const reverseSimilarity = -((before.x / beforeLength) * (after.x / afterLength)
+      + (before.y / beforeLength) * (after.y / afterLength));
+    const directDistance = pointDistance(points[i - 1], points[i + 1]);
+
+    if (reverseSimilarity < 0.68 || directDistance > Math.max(35, traveled * 0.48)) {
+      continue;
+    }
+
+    return {
+      polyline: [
+        ...polyline.slice(0, i),
+        ...polyline.slice(i + 1)
+      ],
+      removedMeters: Math.max(0, traveled - directDistance)
+    };
   }
 
   return { polyline, removedMeters: 0 };

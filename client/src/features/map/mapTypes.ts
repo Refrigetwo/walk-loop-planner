@@ -1,4 +1,4 @@
-import type { Location, RouteCandidate } from '../../types';
+import type { Location, RouteCandidate, RouteDebugAttempt } from '../../types';
 
 export type AMapNamespace = {
   Map: new (container: HTMLElement, options: Record<string, unknown>) => AMapInstance;
@@ -25,6 +25,8 @@ export type RouteOverlay = {
 export type MapApi = {
   getCenter(): Location;
   renderRoutes(routes: RouteCandidate[], selectedRouteId: string | null): void;
+  renderDebugAttempts(attempts: RouteDebugAttempt[]): void;
+  clearDebugAttempts(): void;
   clearRoutes(): void;
 };
 

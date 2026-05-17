@@ -2,7 +2,7 @@ import { AlertCircle, Check, LocateFixed, Loader2, MapPin, RotateCw, Settings, S
 import { useEffect, useMemo, useState } from 'react';
 import { generateRoutes, getHealth, getPublicConfig, reverseGeocode } from './api';
 import { useAmap } from './features/map/useAmap';
-import type { ApiError, HealthStatus, Location, Preferences, PublicConfig, RouteCandidate } from './types';
+import type { ApiError, HealthStatus, Location, Preferences, PublicConfig, RouteCandidate, RouteDebugAttempt } from './types';
 
 type GenerationStage = 'idle' | 'preparing' | 'sampling' | 'routing' | 'filtering' | 'done' | 'failed';
 
@@ -23,6 +23,13 @@ const ERROR_TEXT: Record<string, string> = {
   RATE_LIMITED: '生成太频繁，请稍后再试。',
   CONFIG_ERROR: '服务配置不完整。',
   INTERNAL_ERROR: '服务异常，请稍后重试。'
+};
+
+const DEBUG_STATUS_TEXT: Record<RouteDebugAttempt['status'], string> = {
+  accepted: '接收',
+  near_miss: '近似',
+  out_of_range: '距离不符',
+  edge_mismatch: '绕路过多'
 };
 
 const runningStages: GenerationStage[] = ['preparing', 'sampling', 'routing', 'filtering'];
@@ -46,6 +53,8 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [relaxedLastTry, setRelaxedLastTry] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [debugEnabled, setDebugEnabled] = useState(false);
+  const [debugAttempts, setDebugAttempts] = useState<RouteDebugAttempt[]>([]);
 
   const { containerRef, mapReady, mapError, mapApi, updateRouteSelection } = useAmap(config);
   const selectedRoute = routes.find((route) => route.id === selectedRouteId) || null;
@@ -65,6 +74,18 @@ export function App() {
   useEffect(() => {
     updateRouteSelection(selectedRouteId);
   }, [selectedRouteId, updateRouteSelection]);
+
+  useEffect(() => {
+    if (!mapApi) {
+      return;
+    }
+
+    if (debugEnabled) {
+      mapApi.renderDebugAttempts(debugAttempts);
+    } else {
+      mapApi.clearDebugAttempts();
+    }
+  }, [debugEnabled, debugAttempts, mapApi]);
 
   const canGenerate = Boolean(origin && mapReady && !runningStages.includes(stage));
   const progressWidth = useMemo(() => `${progress}%`, [progress]);
@@ -126,8 +147,10 @@ export function App() {
     setError(null);
     setRoutes([]);
     setSelectedRouteId(null);
+    setDebugAttempts([]);
     setRelaxedLastTry(relaxed);
     mapApi?.clearRoutes();
+    mapApi?.clearDebugAttempts();
     runProgress();
 
     try {
@@ -135,12 +158,17 @@ export function App() {
         origin,
         targetDistanceKm,
         preferences,
-        relaxed
+        relaxed,
+        debug: debugEnabled
       });
 
       setRoutes(data.routes);
+      setDebugAttempts(data.meta.debugAttempts || []);
       setSelectedRouteId(data.routes[0]?.id || null);
       mapApi?.renderRoutes(data.routes, data.routes[0]?.id || null);
+      if (debugEnabled) {
+        mapApi?.renderDebugAttempts(data.meta.debugAttempts || []);
+      }
       setStage('done');
       setProgress(100);
     } catch (err) {
@@ -264,6 +292,14 @@ export function App() {
             />
             偏好绿道/公园
           </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={debugEnabled}
+              onChange={(event) => setDebugEnabled(event.target.checked)}
+            />
+            调试轨迹
+          </label>
         </div>
 
         <div className="actionRow">
@@ -324,6 +360,30 @@ export function App() {
           <div className="selectedSummary">
             <SlidersHorizontal size={16} />
             <span>{selectedRoute.labelText} · {selectedRoute.summary}</span>
+          </div>
+        )}
+
+        {debugEnabled && debugAttempts.length > 0 && (
+          <div className="debugPanel">
+            <div className="debugHeader">
+              <span>调试轨迹</span>
+              <strong>{debugAttempts.length} 次尝试</strong>
+            </div>
+            <div className="debugLegend">
+              <span><i className="debugAccepted" />接收</span>
+              <span><i className="debugNearMiss" />近似</span>
+              <span><i className="debugRejected" />距离不符</span>
+              <span><i className="debugEdge" />绕路过多</span>
+            </div>
+            <div className="debugList">
+              {debugAttempts.slice(-8).reverse().map((attempt) => (
+                <div key={attempt.attempt} className={attempt.selected ? 'debugAttempt selected' : 'debugAttempt'}>
+                  <span>#{attempt.attempt}</span>
+                  <strong>{(attempt.distanceMeters / 1000).toFixed(2)} km</strong>
+                  <small>{DEBUG_STATUS_TEXT[attempt.status]} · {attempt.reason}</small>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </section>

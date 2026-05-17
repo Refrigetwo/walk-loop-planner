@@ -164,7 +164,8 @@
     "preferGreen": false,
     "randomness": 0.6
   },
-  "relaxed": false
+  "relaxed": false,
+  "debug": true
 }
 ```
 
@@ -178,6 +179,7 @@
 - `preferences.preferGreen`：是否偏好绿道/公园。
 - `preferences.randomness`：随机程度，范围 0-1。
 - `relaxed`：是否放宽距离范围。
+- `debug`：是否返回候选尝试的图形化调试数据；默认关闭，避免响应体过大。
 
 ### Response
 
@@ -204,12 +206,38 @@
       "targetDistanceKm": 2,
       "distanceRangeMeters": [1900, 2500],
       "attempts": 12,
-      "relaxed": false
+      "relaxed": false,
+      "debugAttempts": [
+        {
+          "attempt": 12,
+          "status": "accepted",
+          "reason": "accepted",
+          "distanceMeters": 1960,
+          "durationMinutes": 24,
+          "plannedWidthMeters": 360,
+          "plannedHeightMeters": 420,
+          "plannedPerimeterMeters": 1560,
+          "accessMeters": 90,
+          "angle": 92,
+          "edgeFitMaxMeters": 80,
+          "cleanedSpurMeters": 0,
+          "score": 420,
+          "selected": true,
+          "framePolyline": [
+            { "lng": 121.4737, "lat": 31.2304 }
+          ],
+          "routePolyline": [
+            { "lng": 121.4737, "lat": 31.2304 }
+          ]
+        }
+      ]
     }
   },
   "error": null
 }
 ```
+
+`meta.debugAttempts` 只在请求 `debug: true` 时返回。`framePolyline` 是计划候选框，`routePolyline` 是高德实际步行路线的简化线，用于前端调试层绘制。
 
 ### Labels
 

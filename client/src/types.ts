@@ -49,7 +49,27 @@ export type RouteGenerateResponse = {
     distanceRangeMeters: [number, number];
     attempts: number;
     relaxed: boolean;
+    debugAttempts?: RouteDebugAttempt[];
   };
+};
+
+export type RouteDebugAttempt = {
+  attempt: number;
+  status: 'accepted' | 'near_miss' | 'out_of_range' | 'edge_mismatch';
+  reason: string;
+  distanceMeters: number;
+  durationMinutes: number;
+  plannedWidthMeters: number;
+  plannedHeightMeters: number;
+  plannedPerimeterMeters: number;
+  accessMeters: number;
+  angle: number;
+  edgeFitMaxMeters: number;
+  cleanedSpurMeters: number;
+  score?: number;
+  selected: boolean;
+  framePolyline: Location[];
+  routePolyline: Location[];
 };
 
 export type ApiError = {

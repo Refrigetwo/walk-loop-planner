@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { PublicConfig, RouteCandidate } from '../../types';
+import type { PublicConfig, RouteCandidate, RouteDebugAttempt } from '../../types';
 import { loadAmap } from './amapLoader';
 import { createRouteRenderer } from './routeRenderer';
 import type { AMapInstance } from './mapTypes';
@@ -72,6 +72,12 @@ export function useAmap(config: PublicConfig | null) {
       },
       renderRoutes(routes: RouteCandidate[], selectedRouteId: string | null) {
         rendererRef.current!.renderRoutes(routes, selectedRouteId);
+      },
+      renderDebugAttempts(attempts: RouteDebugAttempt[]) {
+        rendererRef.current!.renderDebugAttempts(attempts);
+      },
+      clearDebugAttempts() {
+        rendererRef.current!.clearDebugAttempts();
       },
       moveTo(location: { lng: number; lat: number }, zoom = 16) {
         mapRef.current!.setZoomAndCenter(zoom, [location.lng, location.lat]);
