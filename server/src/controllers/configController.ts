@@ -11,7 +11,7 @@ export function createConfigController(env: Env): RequestHandler {
       defaults: {
         targetDistanceKm: 2,
         minDistanceKm: 1,
-        maxDistanceKm: 5,
+        maxDistanceKm: 25,
         distanceStepKm: 0.1
       }
     }));

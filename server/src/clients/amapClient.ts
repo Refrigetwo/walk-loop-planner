@@ -8,8 +8,24 @@ export type WalkingRoute = {
   polyline: Location[];
 };
 
+export type ReverseGeocodeDetail = {
+  formattedAddress: string;
+  city: string;
+};
+
+export type PlaceSearchResult = {
+  id: string;
+  name: string;
+  district: string;
+  address: string;
+  location: Location;
+};
+
 export type AmapClient = {
   reverseGeocode(location: Location): Promise<string>;
+  reverseGeocodeDetail(location: Location): Promise<ReverseGeocodeDetail>;
+  convertGpsToAmap(location: Location): Promise<Location>;
+  searchPlaces(keyword: string, city: string): Promise<PlaceSearchResult[]>;
   walkingRoute(origin: Location, destination: Location): Promise<WalkingRoute>;
 };
 
@@ -18,6 +34,11 @@ export function createAmapClient(env: Env): AmapClient {
 
   return {
     async reverseGeocode(location) {
+      const detail = await this.reverseGeocodeDetail(location);
+      return detail.formattedAddress;
+    },
+
+    async reverseGeocodeDetail(location) {
       const url = new URL('https://restapi.amap.com/v3/geocode/regeo');
       url.searchParams.set('key', env.amapWebServiceKey);
       url.searchParams.set('location', formatLocation(location));
@@ -26,10 +47,77 @@ export function createAmapClient(env: Env): AmapClient {
       const data = await requestAmap<{
         regeocode?: {
           formatted_address?: string;
+          addressComponent?: {
+            province?: string | string[];
+            city?: string | string[];
+          };
         };
       }>(url, throttle);
 
-      return data.regeocode?.formatted_address || '未知位置';
+      const component = data.regeocode?.addressComponent;
+
+      return {
+        formattedAddress: data.regeocode?.formatted_address || '未知位置',
+        city: firstString(component?.city) || firstString(component?.province)
+      };
+    },
+
+    async convertGpsToAmap(location) {
+      const url = new URL('https://restapi.amap.com/v3/assistant/coordinate/convert');
+      url.searchParams.set('key', env.amapWebServiceKey);
+      url.searchParams.set('locations', formatLocation(location));
+      url.searchParams.set('coordsys', 'gps');
+
+      const data = await requestAmap<{
+        locations?: string;
+      }>(url, throttle);
+      const converted = parseLocationString(data.locations);
+
+      if (!converted) {
+        throw new AppError('AMAP_REQUEST_FAILED', 'Amap coordinate conversion returned no location.', 502);
+      }
+
+      return converted;
+    },
+
+    async searchPlaces(keyword, city) {
+      const url = new URL('https://restapi.amap.com/v3/place/text');
+      url.searchParams.set('key', env.amapWebServiceKey);
+      url.searchParams.set('keywords', keyword);
+      url.searchParams.set('city', city);
+      url.searchParams.set('citylimit', city ? 'true' : 'false');
+      url.searchParams.set('offset', '8');
+      url.searchParams.set('page', '1');
+      url.searchParams.set('extensions', 'base');
+
+      const data = await requestAmap<{
+        pois?: Array<{
+          id?: string;
+          name?: string;
+          pname?: string;
+          cityname?: string | string[];
+          adname?: string | string[];
+          address?: string | string[];
+          location?: string;
+        }>;
+      }>(url, throttle);
+
+      return (data.pois || [])
+        .map((poi) => {
+          const location = parseLocationString(poi.location);
+          if (!location || !poi.name) {
+            return null;
+          }
+
+          return {
+            id: poi.id || `${poi.name}_${poi.location}`,
+            name: poi.name,
+            district: formatDistrict(poi.pname, poi.cityname, poi.adname),
+            address: firstString(poi.address) || '',
+            location
+          };
+        })
+        .filter((poi): poi is PlaceSearchResult => Boolean(poi));
     },
 
     async walkingRoute(origin, destination) {
@@ -135,6 +223,32 @@ function delay(ms: number) {
 
 function formatLocation(location: Location) {
   return `${location.lng},${location.lat}`;
+}
+
+function parseLocationString(input?: string) {
+  const [lngRaw, latRaw] = (input || '').split(',');
+  const lng = Number(lngRaw);
+  const lat = Number(latRaw);
+
+  if (!Number.isFinite(lng) || !Number.isFinite(lat)) {
+    return null;
+  }
+
+  return { lng, lat };
+}
+
+function firstString(input?: string | string[]) {
+  if (Array.isArray(input)) {
+    return input.find(Boolean) || '';
+  }
+
+  return input || '';
+}
+
+function formatDistrict(province?: string, city?: string | string[], district?: string | string[]) {
+  return [province, firstString(city), firstString(district)]
+    .filter((part, index, parts) => Boolean(part) && parts.indexOf(part) === index)
+    .join('');
 }
 
 function parseStepPolylines(steps: Array<{ polyline?: string }>) {

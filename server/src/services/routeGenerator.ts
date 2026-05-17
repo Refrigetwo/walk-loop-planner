@@ -4,6 +4,7 @@ import { AppError } from '../utils/errors.js';
 import { destinationPoint, type Location } from '../utils/geo.js';
 
 export type RouteMode = 'loop' | 'point_to_point';
+export type RouteShape = 'simple' | 'balanced' | 'explore';
 
 export type RouteRequest = {
   origin: Location;
@@ -14,6 +15,7 @@ export type RouteRequest = {
     avoidMainRoads: boolean;
     preferGreen: boolean;
     randomness: number;
+    routeShape: RouteShape;
   };
   relaxed: boolean;
 };
@@ -77,8 +79,8 @@ export function parseRouteRequest(input: unknown): RouteRequest {
     throw new AppError('VALIDATION_ERROR', 'Only loop mode is supported in v1.', 400);
   }
 
-  if (!Number.isFinite(targetDistanceKm) || targetDistanceKm < 1 || targetDistanceKm > 5) {
-    throw new AppError('VALIDATION_ERROR', 'targetDistanceKm must be between 1 and 5.', 400);
+  if (!Number.isFinite(targetDistanceKm) || targetDistanceKm < 1 || targetDistanceKm > 25) {
+    throw new AppError('VALIDATION_ERROR', 'targetDistanceKm must be between 1 and 25.', 400);
   }
 
   const preferences = (body.preferences || {}) as Partial<RouteRequest['preferences']>;
@@ -96,7 +98,8 @@ export function parseRouteRequest(input: unknown): RouteRequest {
     preferences: {
       avoidMainRoads: Boolean(preferences.avoidMainRoads),
       preferGreen: Boolean(preferences.preferGreen),
-      randomness
+      randomness,
+      routeShape: parseRouteShape((preferences as { routeShape?: unknown }).routeShape, randomness)
     },
     relaxed: Boolean(body.relaxed)
   };
@@ -128,7 +131,7 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
     edgeFitMaxMeters: number;
     cleanedSpurMeters: number;
   }> = [];
-  const maxFrames = request.preferences.randomness < 0.5 ? 20 : 60;
+  const maxFrames = getMaxFrames(request.targetDistanceKm, request.preferences.routeShape);
   const fallbackRange = getFallbackDistanceRange(request.targetDistanceKm);
   const stats = {
     outOfRange: 0,
@@ -164,7 +167,7 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
       plannedPerimeterMeters: Math.round(frame.plannedPerimeterMeters),
       accessMeters: Math.round(frame.accessMeters),
       angle: Math.round(frame.angle),
-      mode: request.preferences.randomness < 0.5 ? 'fast' : 'quality'
+      mode: request.preferences.routeShape
     });
 
     const stitched = await stitchWalkingRoute(request.origin, waypoints, amapClient);
@@ -252,7 +255,7 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
         score
       });
 
-      if (candidates.length >= 2 || (candidates.length >= 1 && attempts >= 30)) {
+      if (candidates.length >= 2 || (candidates.length >= 1 && attempts >= Math.ceil(maxFrames / 2))) {
         logRouteProgress('early-stop', {
           attempts,
           reason: candidates.length >= 2 ? 'two_clean_candidates' : 'one_clean_candidate_after_extended_search',
@@ -308,7 +311,7 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
         : candidates
   )
     .sort((a, b) => scoreCandidate(a) - scoreCandidate(b))
-    .slice(0, usedNearMiss || usedFallback ? 1 : 2);
+    .slice(0, 2);
 
   const routes = selectedCandidates
     .map((candidate, index) => toGeneratedRoute(
@@ -361,11 +364,50 @@ export async function generateRoutes(request: RouteRequest, amapClient: AmapClie
 
 function getFallbackDistanceRange(targetDistanceKm: number) {
   const targetMeters = targetDistanceKm * 1000;
+  const maxRatio = targetDistanceKm > 12
+    ? 0.16
+    : targetDistanceKm > 5
+      ? 0.22
+      : 0.25;
 
   return {
     minMeters: Math.round(targetMeters * 0.95),
-    maxMeters: Math.round(targetMeters * 1.25)
+    maxMeters: Math.round(targetMeters * (1 + maxRatio))
   };
+}
+
+function parseRouteShape(input: unknown, randomness: number): RouteShape {
+  if (input === 'simple' || input === 'balanced' || input === 'explore') {
+    return input;
+  }
+
+  if (randomness < 0.35) {
+    return 'simple';
+  }
+
+  if (randomness > 0.75) {
+    return 'explore';
+  }
+
+  return 'balanced';
+}
+
+function getMaxFrames(targetDistanceKm: number, routeShape: RouteShape) {
+  const base = targetDistanceKm > 12
+    ? 30
+    : targetDistanceKm > 5
+      ? 45
+      : 60;
+
+  if (routeShape === 'simple') {
+    return Math.max(20, Math.round(base * 0.75));
+  }
+
+  if (routeShape === 'explore') {
+    return Math.round(base * 1.1);
+  }
+
+  return base;
 }
 
 function pushDebugAttempt(
@@ -427,7 +469,7 @@ function createLoopWaypoints(request: RouteRequest, seed: number) {
   const targetMeters = request.targetDistanceKm * 1000;
   const randomness = request.preferences.randomness;
   const angle = frameAngle(seed, randomness);
-  const frame = createFrameCandidate(targetMeters, seed, randomness);
+  const frame = createFrameCandidate(targetMeters, seed, randomness, request.preferences.routeShape);
   const firstCorner = destinationPoint(
     destinationPoint(request.origin, frame.accessForwardMeters, angle),
     frame.accessSideMeters,
@@ -451,18 +493,22 @@ function createLoopWaypoints(request: RouteRequest, seed: number) {
   };
 }
 
-function createFrameCandidate(targetMeters: number, seed: number, randomness: number) {
-  const perimeterScales = randomness < 0.5
-    ? [0.5, 0.58, 0.66, 0.74, 0.84]
-    : [0.42, 0.46, 0.5, 0.54, 0.58, 0.62, 0.66, 0.7, 0.74, 0.78, 0.84, 0.9, 0.98, 1.08, 1.18];
+function createFrameCandidate(targetMeters: number, seed: number, randomness: number, routeShape: RouteShape) {
+  const distanceKm = targetMeters / 1000;
+  const perimeterScales = getPerimeterScales(distanceKm, routeShape);
   const plannedPerimeterMeters = targetMeters * perimeterScales[(seed - 1) % perimeterScales.length];
   const halfPerimeter = plannedPerimeterMeters / 2;
-  const widthRatio = 0.36 + pseudoRandom(seed + 23) * 0.26;
-  const jitter = 1 + (pseudoRandom(seed + 21) - 0.5) * randomness * 0.18;
-  const widthMeters = Math.max(180, Math.min(halfPerimeter - 160, halfPerimeter * widthRatio * jitter));
-  const heightMeters = Math.max(160, halfPerimeter - widthMeters);
-  const accessForwardMeters = 35 + pseudoRandom(seed + 41) * 95;
-  const accessSideMeters = 30 + pseudoRandom(seed + 43) * 85;
+  const widthRatioBase = routeShape === 'simple' ? 0.42 : routeShape === 'explore' ? 0.32 : 0.36;
+  const widthRatioSpread = routeShape === 'simple' ? 0.14 : routeShape === 'explore' ? 0.3 : 0.24;
+  const widthRatio = widthRatioBase + pseudoRandom(seed + 23) * widthRatioSpread;
+  const jitter = 1 + (pseudoRandom(seed + 21) - 0.5) * (routeShape === 'explore' ? 0.22 : 0.12);
+  const minEdgeMeters = getMinFrameEdgeMeters(distanceKm);
+  const widthMeters = Math.max(minEdgeMeters, Math.min(halfPerimeter - minEdgeMeters, halfPerimeter * widthRatio * jitter));
+  const heightMeters = Math.max(minEdgeMeters, halfPerimeter - widthMeters);
+  const accessBase = distanceKm > 12 ? 140 : distanceKm > 5 ? 80 : 35;
+  const accessSpan = distanceKm > 12 ? 260 : distanceKm > 5 ? 170 : 95;
+  const accessForwardMeters = accessBase + pseudoRandom(seed + 41) * accessSpan;
+  const accessSideMeters = accessBase * 0.85 + pseudoRandom(seed + 43) * accessSpan * 0.9;
 
   return {
     widthMeters,
@@ -472,6 +518,42 @@ function createFrameCandidate(targetMeters: number, seed: number, randomness: nu
     accessSideMeters,
     sideSign: seed % 3 === 0 ? -1 : 1
   };
+}
+
+function getPerimeterScales(distanceKm: number, routeShape: string) {
+  if (distanceKm > 12) {
+    return routeShape === 'simple'
+      ? [0.64, 0.7, 0.76, 0.82, 0.9]
+      : [0.56, 0.62, 0.68, 0.74, 0.8, 0.88, 0.96];
+  }
+
+  if (distanceKm > 5) {
+    return routeShape === 'simple'
+      ? [0.58, 0.64, 0.7, 0.78, 0.86]
+      : [0.5, 0.56, 0.62, 0.68, 0.74, 0.82, 0.9, 1];
+  }
+
+  if (routeShape === 'simple') {
+    return [0.5, 0.58, 0.66, 0.74, 0.84];
+  }
+
+  if (routeShape === 'explore') {
+    return [0.42, 0.46, 0.5, 0.54, 0.58, 0.62, 0.66, 0.7, 0.74, 0.78, 0.84, 0.9, 0.98, 1.08, 1.18];
+  }
+
+  return [0.42, 0.46, 0.5, 0.54, 0.58, 0.62, 0.66, 0.7, 0.74, 0.78, 0.84, 0.9, 0.98, 1.08, 1.18];
+}
+
+function getMinFrameEdgeMeters(distanceKm: number) {
+  if (distanceKm > 12) {
+    return 900;
+  }
+
+  if (distanceKm > 5) {
+    return 420;
+  }
+
+  return 180;
 }
 
 function frameAngle(seed: number, randomness: number) {

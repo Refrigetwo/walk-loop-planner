@@ -1,8 +1,8 @@
-import { AlertCircle, Check, LocateFixed, Loader2, MapPin, RotateCw, Settings, SlidersHorizontal, X } from 'lucide-react';
+import { AlertCircle, Check, LocateFixed, Loader2, MapPin, RotateCw, Search, Settings, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { generateRoutes, getHealth, getPublicConfig, reverseGeocode } from './api';
+import { convertCoordinate, generateRoutes, getHealth, getPublicConfig, reverseGeocode, searchPlace } from './api';
 import { useAmap } from './features/map/useAmap';
-import type { ApiError, HealthStatus, Location, Preferences, PublicConfig, RouteCandidate, RouteDebugAttempt } from './types';
+import type { ApiError, HealthStatus, Location, PlaceSearchResult, Preferences, PublicConfig, RouteCandidate, RouteDebugAttempt } from './types';
 
 type GenerationStage = 'idle' | 'preparing' | 'sampling' | 'routing' | 'filtering' | 'done' | 'failed';
 
@@ -33,6 +33,11 @@ const DEBUG_STATUS_TEXT: Record<RouteDebugAttempt['status'], string> = {
 };
 
 const runningStages: GenerationStage[] = ['preparing', 'sampling', 'routing', 'filtering'];
+const ROUTE_SHAPE_TEXT: Record<Preferences['routeShape'], string> = {
+  simple: '简单',
+  balanced: '均衡',
+  explore: '探索'
+};
 
 export function App() {
   const [config, setConfig] = useState<PublicConfig | null>(null);
@@ -43,7 +48,8 @@ export function App() {
   const [preferences, setPreferences] = useState<Preferences>({
     avoidMainRoads: false,
     preferGreen: false,
-    randomness: 0.6
+    randomness: 0.6,
+    routeShape: 'balanced'
   });
   const [routes, setRoutes] = useState<RouteCandidate[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
@@ -55,6 +61,10 @@ export function App() {
   const [locating, setLocating] = useState(false);
   const [debugEnabled, setDebugEnabled] = useState(false);
   const [debugAttempts, setDebugAttempts] = useState<RouteDebugAttempt[]>([]);
+  const [placeKeyword, setPlaceKeyword] = useState('');
+  const [placeResults, setPlaceResults] = useState<PlaceSearchResult[]>([]);
+  const [searchingPlace, setSearchingPlace] = useState(false);
+  const [pendingPlaceName, setPendingPlaceName] = useState('');
 
   const { containerRef, mapReady, mapError, mapApi, updateRouteSelection } = useAmap(config);
   const selectedRoute = routes.find((route) => route.id === selectedRouteId) || null;
@@ -98,6 +108,7 @@ export function App() {
     const center = mapApi.getCenter();
     setOrigin(center);
     setOriginAddress('正在解析位置...');
+    setPendingPlaceName('');
     setError(null);
 
     try {
@@ -118,13 +129,21 @@ export function App() {
     setLocating(true);
     setError(null);
     navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const location = {
-          lng: Number(position.coords.longitude.toFixed(6)),
-          lat: Number(position.coords.latitude.toFixed(6))
-        };
+      async (position) => {
+        try {
+          const location = {
+            lng: Number(position.coords.longitude.toFixed(6)),
+            lat: Number(position.coords.latitude.toFixed(6))
+          };
+          const converted = await convertCoordinate(location);
 
-        mapApi.moveTo(location, 16);
+          mapApi.moveTo(converted.location, 16);
+          setOrigin(null);
+          setOriginAddress('');
+          setPendingPlaceName('当前位置');
+        } catch (err) {
+          setError(err as ApiError);
+        }
         setLocating(false);
       },
       () => {
@@ -137,6 +156,41 @@ export function App() {
         maximumAge: 60000
       }
     );
+  }
+
+  async function handlePlaceSearch() {
+    if (!mapApi || placeKeyword.trim().length < 2) {
+      return;
+    }
+
+    setSearchingPlace(true);
+    setError(null);
+
+    try {
+      const data = await searchPlace({
+        keyword: placeKeyword.trim(),
+        center: mapApi.getCenter()
+      });
+      setPlaceResults(data.places);
+      if (data.places.length === 0) {
+        setError({ code: 'VALIDATION_ERROR', message: '未搜索到地点。' });
+      }
+    } catch (err) {
+      setError(err as ApiError);
+    } finally {
+      setSearchingPlace(false);
+    }
+  }
+
+  function selectPlace(place: PlaceSearchResult) {
+    mapApi?.moveTo(place.location, 17);
+    setOrigin(null);
+    setOriginAddress('');
+    setPendingPlaceName(place.name);
+    setPlaceResults([]);
+    setRoutes([]);
+    setSelectedRouteId(null);
+    mapApi?.clearRoutes();
   }
 
   async function handleGenerate(relaxed: boolean) {
@@ -227,8 +281,14 @@ export function App() {
           <div className="originText">
             <MapPin size={18} />
             <div>
-              <span>{origin ? '起点已确认' : '拖动地图选择起点'}</span>
-              <strong>{origin ? originAddress || `${origin.lng}, ${origin.lat}` : '将准星对准起点后确认'}</strong>
+              <span>{origin ? '起点已确认' : pendingPlaceName ? '待确认' : '拖动地图选择起点'}</span>
+              <strong>
+                {origin
+                  ? originAddress || `${origin.lng}, ${origin.lat}`
+                  : pendingPlaceName
+                    ? pendingPlaceName
+                    : '将准星对准起点后确认'}
+              </strong>
             </div>
           </div>
           <div className="originActions">
@@ -241,6 +301,38 @@ export function App() {
               设为起点
             </button>
           </div>
+        </div>
+
+        <div className="placeSearch">
+          <div className="searchInputRow">
+            <Search size={17} />
+            <input
+              type="search"
+              placeholder="搜索地点"
+              value={placeKeyword}
+              onChange={(event) => setPlaceKeyword(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  void handlePlaceSearch();
+                }
+              }}
+            />
+            <button type="button" disabled={!mapReady || searchingPlace || placeKeyword.trim().length < 2} onClick={handlePlaceSearch}>
+              {searchingPlace ? <Loader2 className="spin" size={15} /> : '搜索'}
+            </button>
+          </div>
+
+          {placeResults.length > 0 && (
+            <div className="placeResults">
+              {placeResults.map((place) => (
+                <button key={place.id} type="button" onClick={() => selectPlace(place)}>
+                  <strong>{place.name}</strong>
+                  <span>{place.district || '未知区划'}</span>
+                  <small>{place.address || '无详细地址'}</small>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="controlsGrid">
@@ -260,38 +352,27 @@ export function App() {
           </label>
 
           <label className="controlBlock">
-            <span>随机程度</span>
-            <div className="rangeControl">
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.1}
-                value={preferences.randomness}
-                onChange={(event) => setPreferences((current) => ({ ...current, randomness: Number(event.target.value) }))}
-              />
-              <strong>{Math.round(preferences.randomness * 100)}%</strong>
+            <span>路线形状</span>
+            <div className="segmentedControl">
+              {(['simple', 'balanced', 'explore'] as const).map((shape) => (
+                <button
+                  key={shape}
+                  type="button"
+                  className={preferences.routeShape === shape ? 'selected' : ''}
+                  onClick={() => setPreferences((current) => ({
+                    ...current,
+                    routeShape: shape,
+                    randomness: shape === 'simple' ? 0.2 : shape === 'explore' ? 0.9 : 0.6
+                  }))}
+                >
+                  {ROUTE_SHAPE_TEXT[shape]}
+                </button>
+              ))}
             </div>
           </label>
         </div>
 
         <div className="toggleRow">
-          <label>
-            <input
-              type="checkbox"
-              checked={preferences.avoidMainRoads}
-              onChange={(event) => setPreferences((current) => ({ ...current, avoidMainRoads: event.target.checked }))}
-            />
-            避开主干道
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={preferences.preferGreen}
-              onChange={(event) => setPreferences((current) => ({ ...current, preferGreen: event.target.checked }))}
-            />
-            偏好绿道/公园
-          </label>
           <label>
             <input
               type="checkbox"

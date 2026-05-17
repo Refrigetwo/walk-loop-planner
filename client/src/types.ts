@@ -29,6 +29,15 @@ export type Preferences = {
   avoidMainRoads: boolean;
   preferGreen: boolean;
   randomness: number;
+  routeShape: 'simple' | 'balanced' | 'explore';
+};
+
+export type PlaceSearchResult = {
+  id: string;
+  name: string;
+  district: string;
+  address: string;
+  location: Location;
 };
 
 export type RouteCandidate = {

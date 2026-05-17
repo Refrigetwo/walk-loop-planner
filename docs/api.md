@@ -145,6 +145,75 @@
 - 内存缓存 1 小时。
 - 坐标按 5 位小数归一化后作为缓存 Key。
 
+## POST /api/map/convert-coordinate
+
+把浏览器定位得到的 GPS/WGS84 坐标转换为高德坐标。
+
+### Request
+
+```json
+{
+  "location": {
+    "lng": 116.454,
+    "lat": 39.933
+  }
+}
+```
+
+### Response
+
+```json
+{
+  "ok": true,
+  "data": {
+    "location": {
+      "lng": 116.4602,
+      "lat": 39.9342
+    }
+  },
+  "error": null
+}
+```
+
+## POST /api/map/search-place
+
+按关键词搜索地点。后端根据当前地图中心反查城市，优先搜索当前城市；无结果时降级全国搜索。
+
+### Request
+
+```json
+{
+  "keyword": "三里屯SOHO办公B座",
+  "center": {
+    "lng": 116.454256,
+    "lat": 39.933011
+  }
+}
+```
+
+### Response
+
+```json
+{
+  "ok": true,
+  "data": {
+    "places": [
+      {
+        "id": "B000...",
+        "name": "三里屯SOHO办公B座",
+        "district": "北京市朝阳区",
+        "address": "工人体育场北路8号",
+        "location": {
+          "lng": 116.454256,
+          "lat": 39.933011
+        }
+      }
+    ]
+  },
+  "error": null
+}
+```
+
 ## POST /api/route/generate
 
 生成 1-2 条候选散步路线。
@@ -160,9 +229,10 @@
   "targetDistanceKm": 2,
   "mode": "loop",
   "preferences": {
-    "avoidMainRoads": true,
+    "avoidMainRoads": false,
     "preferGreen": false,
-    "randomness": 0.6
+    "randomness": 0.6,
+    "routeShape": "balanced"
   },
   "relaxed": false,
   "debug": true
@@ -173,11 +243,12 @@
 
 - `origin.lng`：经度。
 - `origin.lat`：纬度。
-- `targetDistanceKm`：目标距离，范围 1-5，步进由前端控制为 0.1。
+- `targetDistanceKm`：目标距离，范围 1-25，步进由前端控制为 0.1。
 - `mode`：第一版只支持 `loop`。
-- `preferences.avoidMainRoads`：是否偏好避开主干道。
-- `preferences.preferGreen`：是否偏好绿道/公园。
-- `preferences.randomness`：随机程度，范围 0-1。
+- `preferences.avoidMainRoads`：兼容旧字段，当前后端忽略。
+- `preferences.preferGreen`：兼容旧字段，当前后端忽略。
+- `preferences.randomness`：兼容旧字段，当前后端只用于旧客户端映射路线形状。
+- `preferences.routeShape`：路线形状，`simple` / `balanced` / `explore`。
 - `relaxed`：是否放宽距离范围。
 - `debug`：是否返回候选尝试的图形化调试数据；默认关闭，避免响应体过大。
 

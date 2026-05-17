@@ -24,6 +24,7 @@ export type RouteOverlay = {
 
 export type MapApi = {
   getCenter(): Location;
+  moveTo(location: Location, zoom?: number): void;
   renderRoutes(routes: RouteCandidate[], selectedRouteId: string | null): void;
   renderDebugAttempts(attempts: RouteDebugAttempt[]): void;
   clearDebugAttempts(): void;

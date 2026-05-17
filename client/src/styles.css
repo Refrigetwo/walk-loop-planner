@@ -233,6 +233,89 @@ button:disabled {
   font-size: 14px;
 }
 
+.placeSearch {
+  display: grid;
+  gap: 8px;
+}
+
+.searchInputRow {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 6px 0 10px;
+  border: 1px solid #d8e0da;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.searchInputRow svg {
+  color: #526159;
+}
+
+.searchInputRow input {
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #17211b;
+  font-weight: 700;
+}
+
+.searchInputRow button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 58px;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: #156b43;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.placeResults {
+  display: grid;
+  gap: 6px;
+}
+
+.placeResults button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid #d9e2dc;
+  border-radius: 8px;
+  background: #fff;
+  color: #1d2b22;
+  text-align: left;
+}
+
+.placeResults strong,
+.placeResults small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.placeResults span {
+  color: #607168;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.placeResults small {
+  grid-column: 1 / -1;
+  color: #607168;
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .primarySmall,
 .secondarySmall,
 .primaryButton {
@@ -302,6 +385,32 @@ button:disabled {
   color: #17211b;
   text-align: right;
   font-size: 14px;
+}
+
+.segmentedControl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #d8e0da;
+  border-radius: 8px;
+  background: #edf3ef;
+}
+
+.segmentedControl button {
+  min-width: 0;
+  height: 32px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #526159;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.segmentedControl button.selected {
+  background: #156b43;
+  color: #fff;
 }
 
 .toggleRow {

@@ -1,4 +1,4 @@
-import type { ApiError, HealthStatus, Location, Preferences, PublicConfig, RouteGenerateResponse } from './types';
+import type { ApiError, HealthStatus, Location, PlaceSearchResult, Preferences, PublicConfig, RouteGenerateResponse } from './types';
 
 type ApiResponse<T> = {
   ok: boolean;
@@ -16,6 +16,14 @@ export async function getHealth() {
 
 export async function reverseGeocode(location: Location) {
   return post<{ formattedAddress: string; location: Location }>('/api/map/reverse-geocode', { location });
+}
+
+export async function convertCoordinate(location: Location) {
+  return post<{ location: Location }>('/api/map/convert-coordinate', { location });
+}
+
+export async function searchPlace(input: { keyword: string; center: Location }) {
+  return post<{ places: PlaceSearchResult[] }>('/api/map/search-place', input);
 }
 
 export async function generateRoutes(input: {
