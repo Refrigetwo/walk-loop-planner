@@ -658,7 +658,13 @@ function cleanShortSpurs(polyline: Location[]) {
       removedMeters += hairpinCleaned.removedMeters;
 
       if (hairpinCleaned.removedMeters === 0) {
-        break;
+        const bypassCleaned = removeOneShortBypassPass(current);
+        current = bypassCleaned.polyline;
+        removedMeters += bypassCleaned.removedMeters;
+
+        if (bypassCleaned.removedMeters === 0) {
+          break;
+        }
       }
 
       continue;
@@ -720,6 +726,59 @@ function removeOneSpurPass(polyline: Location[]) {
           ...polyline.slice(j)
         ],
         removedMeters: Math.max(0, traveled - directDistance)
+      };
+    }
+  }
+
+  return { polyline, removedMeters: 0 };
+}
+
+function removeOneShortBypassPass(polyline: Location[]) {
+  if (polyline.length < 5) {
+    return { polyline, removedMeters: 0 };
+  }
+
+  const origin = polyline[0];
+  const points = polyline.map((point) => projectMeters(origin, point));
+  const cumulative = [0];
+
+  for (let i = 1; i < points.length; i += 1) {
+    cumulative[i] = cumulative[i - 1] + pointDistance(points[i - 1], points[i]);
+  }
+
+  const total = cumulative.at(-1) || 0;
+
+  for (let i = 0; i < points.length - 3; i += 1) {
+    if (cumulative[i] < 80 || total - cumulative[i] < 80) {
+      continue;
+    }
+
+    for (let j = i + 3; j < points.length; j += 1) {
+      const traveled = cumulative[j] - cumulative[i];
+
+      if (traveled > 300) {
+        break;
+      }
+
+      if (total - cumulative[j] < 80) {
+        continue;
+      }
+
+      const directDistance = pointDistance(points[i], points[j]);
+      const savedMeters = traveled - directDistance;
+      const shortcutRatio = directDistance / traveled;
+
+      if (savedMeters < 35 || directDistance > 150 || shortcutRatio > 0.62) {
+        continue;
+      }
+
+      return {
+        polyline: [
+          ...polyline.slice(0, i + 1),
+          polyline[j],
+          ...polyline.slice(j + 1)
+        ],
+        removedMeters: savedMeters
       };
     }
   }
